@@ -849,7 +849,6 @@ class SwapService : AccessibilityService() {
         val rec = Prefs.getPt(this, "rec")
         var nextRec = System.currentTimeMillis() + cfg.recMs
         var cycles = 0
-        var failedCycles = 0
         var readFails = 0
         while (alive(gen)) {
             if (!License.valid(this)) {
@@ -884,11 +883,7 @@ class SwapService : AccessibilityService() {
                 if (recDue) nextRec = System.currentTimeMillis() + cfg.recMs
                 val ok = healCycle(gen, cfg, cle, wiz, box, byHp, if (recDue) rec else null)
                 cycles++
-                failedCycles = if (ok) 0 else failedCycles + 1
-                if (failedCycles >= 3) {
-                    stopWith("الدم ما اتعالجش 3 مرات ورا بعض، وقفت. تأكد من مكان الشريط ومن الكليرك")
-                    return
-                }
+                if (!ok) Diag.log("الدم ما رجعش في المهلة — البوت مكمّل")
                 sleepRun(gen, 1000)
             }
             sleepRun(gen, cfg.scanMs)
