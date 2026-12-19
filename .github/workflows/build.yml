@@ -1,0 +1,55 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Prepare signing key (from Secrets)
+        env:
+          KS_B64: ${{ secrets.SWAPBOT_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/swapbot.keystore"
+            echo "SWAPBOT_KEYSTORE=$RUNNER_TEMP/swapbot.keystore" >> "$GITHUB_ENV"
+            echo "SWAPBOT_KS_PASS=${{ secrets.SWAPBOT_KS_PASS }}" >> "$GITHUB_ENV"
+            echo "SWAPBOT_KS_ALIAS=swapbot" >> "$GITHUB_ENV"
+          else
+            echo "No signing secret - using debug signing"
+          fi
+
+      - name: Build release APK
+        run: gradle assembleRelease --no-daemon
+
+      - name: Publish direct download link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk SwapBot.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest SwapBot.apk --latest --target "$GITHUB_SHA" \
+            --title "Swap Bot (build ${{ github.run_number }})" \
+            --notes "آخر نسخة من Swap Bot. نزّل SwapBot.apk وثبّته."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SwapBot-apk
+          path: SwapBot.apk

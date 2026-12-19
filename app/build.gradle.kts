@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// رقم البناء على GitHub: بيزيد مع كل نسخة، فالتحديث بينزل فوق القديم.
+val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
 android {
     namespace = "com.example.swapbot"
     compileSdk = 34
@@ -11,14 +14,38 @@ android {
         applicationId = "com.example.swapbot"
         minSdk = 30          // takeScreenshot في خدمة الوصول يحتاج أندرويد 11+
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = runNumber
+        versionName = "2.$runNumber"
+    }
+
+    // مفتاح توقيع ثابت بيتقري من GitHub Secrets (مش موجود في المستودع).
+    // لو الـ Secret مش موجود البناء بيستخدم توقيع debug العادي.
+    val ksPath = System.getenv("SWAPBOT_KEYSTORE")
+    val useFixed = ksPath != null && file(ksPath).exists()
+    if (useFixed) {
+        signingConfigs {
+            create("fixed") {
+                storeFile = file(ksPath!!)
+                storePassword = System.getenv("SWAPBOT_KS_PASS")
+                keyAlias = System.getenv("SWAPBOT_KS_ALIAS") ?: "swapbot"
+                keyPassword = System.getenv("SWAPBOT_KS_PASS")
+            }
+        }
     }
 
     buildTypes {
-        release {
-            isMinifyEnabled = false
+        getByName("debug") {
+            if (useFixed) signingConfig = signingConfigs.getByName("fixed")
         }
+        getByName("release") {
+            isMinifyEnabled = false
+            signingConfig = if (useFixed) signingConfigs.getByName("fixed") else signingConfigs.getByName("debug")
+        }
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 
     compileOptions {

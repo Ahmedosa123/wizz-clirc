@@ -5,10 +5,13 @@ import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Rect
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
@@ -17,456 +20,932 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 /**
- * خدمة الوصول:
- *  - لوحة عائمة + ثلاث دوائر تسحبها فوق الأزرار (1 تبديل، 2 اسكل، 3 أيقونة التفعيل)
- *  - تضغط على الشاشة بـ dispatchGesture
- *  - تقرأ لون بكسل بـ takeScreenshot (أندرويد 11+)
+ * خدمة الوصول — قلب البوت.
+ *
+ * الفكرة: لما أيقونة من بافات الكليرك تختفي، يبدّل للكليرك (الصيد التلقائي في اللعبة يعيد البافات)،
+ * يستنى الأيقونات ترجع، وبعدين يرجّع للويزرد.
+ *
+ * الواجهة: شريط عايم صغير (ابدأ/وقف) + معالج إعداد من 3 خطوات:
+ *   دايرة 1 = زر الكليرك، دايرة 2 = زر الويزرد، إطار أخضر = صف أيقونات البافات.
  */
 class SwapService : AccessibilityService() {
 
     companion object {
         @Volatile
         var instance: SwapService? = null
-        private const val NO_COLOR = Int.MIN_VALUE
+        private const val THUMB = 6 // حجم الصورة المصغّرة لكل أيقونة
     }
 
-    private class Marker(
-        val view: TextView,
-        val lp: WindowManager.LayoutParams,
-        var shown: Boolean = false
-    )
+    /** لقطة من الإعدادات وقت التشغيل. */
+    private class Cfg(c: Context) {
+        val timer = Prefs.isTimer(c)
+        val tol = Prefs.get(c, Prefs.TOL)
+        val switchMs = (Prefs.get(c, Prefs.SWITCH) * 1000).toLong()
+        val verifyMs = (Prefs.get(c, Prefs.VERIFY) * 1000).toLong()
+        val periodMs = (Prefs.get(c, Prefs.PERIOD) * 1000).toLong()
+        val holdMs = (Prefs.get(c, Prefs.HOLD) * 1000).toLong()
+        val scanMs = 600L
+    }
 
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var wm: WindowManager
-    private val markers = mutableListOf<Marker>() // 0 تبديل، 1 اسكل، 2 أيقونة
-    private var panel: LinearLayout? = null
-    private var statusView: TextView? = null
-    private var startBtn: Button? = null
-    private var calBtn: Button? = null
+    private var wm: WindowManager? = null
 
+    // ---- الشريط العايم
+    private var panel: LinearLayout? = null
+    private var statusTv: TextView? = null
+    private var toggleBtn: TextView? = null
+    private var setupBtn: TextView? = null
+    private var closeBtn: TextView? = null
+    private var setupBox: LinearLayout? = null
+    private var stepTitle: TextView? = null
+    private var stepText: TextView? = null
+    private var prevBtn: TextView? = null
+    private var nextBtn: TextView? = null
+
+    // ---- علامات الإعداد
+    private var m1: Marker? = null
+    private var m2: Marker? = null
+    private var frame: FrameView? = null
+    private var frameLp: WindowManager.LayoutParams? = null
+    private var frameShown = false
+    private var setupStep = 0 // 0 = خارج الإعداد، 1..3 خطوات، 4 = نتيجة الاختبار
+
+    // ---- المحرك
     @Volatile
     private var running = false
 
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private fun toast(t: String) = main.post { Toast.makeText(this, t, Toast.LENGTH_SHORT).show() }
+    @Volatile
+    private var runGen = 0
 
-    // ---------------------------------------------------------------- دورة الحياة
+    @Volatile
+    private var endMsg: String? = null
+
+    private val shotErrors = HashSet<Int>()
+
+    @Volatile
+    private var lastShotError = 0
+
+    private fun dp(v: Int) = Ui.dp(this, v)
+    private fun toast(t: String) {
+        main.post { Toast.makeText(this, t, Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun setStatus(t: String) {
+        main.post { statusTv?.text = t }
+    }
+
+    // ================================================================ دورة الحياة
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        toast("Swap Bot جاهز. افتح التطبيق واضغط «أظهر اللوحة العائمة»")
+        Diag.log("خدمة الوصول اشتغلت")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-    override fun onInterrupt() {}
+
+    override fun onInterrupt() {
+        Diag.log("onInterrupt")
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        Diag.log("النظام بيطلب تقليل الذاكرة (مستوى $level)")
+    }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        Diag.log("الخدمة اتفصلت (onUnbind)")
         cleanup()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        Diag.log("الخدمة اتقفلت (onDestroy)")
         cleanup()
         super.onDestroy()
     }
 
     private fun cleanup() {
         running = false
-        hideOverlay()
+        try {
+            hideOverlayNow()
+        } catch (t: Throwable) {
+            Diag.err("cleanup", t)
+        }
         instance = null
     }
 
-    // ---------------------------------------------------------------- الواجهة العائمة
+    // ================================================================ نوافذ العرض
 
-    private fun overlayFlags() =
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-
-    private fun newLp(w: Int, h: Int, px: Int, py: Int) = WindowManager.LayoutParams(
-        w, h,
-        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-        overlayFlags(),
-        PixelFormat.TRANSLUCENT
-    ).apply {
-        gravity = Gravity.TOP or Gravity.START
-        x = px
-        y = py
-        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    private fun newLp(w: Int, h: Int, px: Int, py: Int): WindowManager.LayoutParams {
+        val lp = WindowManager.LayoutParams(
+            w, h,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.x = px
+        lp.y = py
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        return lp
     }
 
-    private fun makeDraggable(handle: View, target: View, lp: WindowManager.LayoutParams) {
-        var startX = 0
-        var startY = 0
-        var downX = 0f
-        var downY = 0f
+    private fun winAdd(v: View, lp: WindowManager.LayoutParams): Boolean {
+        return try {
+            wm?.addView(v, lp)
+            true
+        } catch (t: Throwable) {
+            Diag.err("addView", t)
+            false
+        }
+    }
+
+    private fun winRemove(v: View) {
+        try {
+            wm?.removeView(v)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun winUpdate(v: View, lp: WindowManager.LayoutParams) {
+        try {
+            wm?.updateViewLayout(v, lp)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun makeDraggable(handle: View, target: View, lp: WindowManager.LayoutParams, onDone: () -> Unit = {}) {
+        var sx = 0
+        var sy = 0
+        var dx = 0f
+        var dy = 0f
         handle.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    startX = lp.x
-                    startY = lp.y
-                    downX = e.rawX
-                    downY = e.rawY
+                    sx = lp.x
+                    sy = lp.y
+                    dx = e.rawX
+                    dy = e.rawY
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    lp.x = startX + (e.rawX - downX).toInt()
-                    lp.y = startY + (e.rawY - downY).toInt()
-                    try {
-                        wm.updateViewLayout(target, lp)
-                    } catch (_: Exception) {
+                    lp.x = sx + (e.rawX - dx).toInt()
+                    lp.y = sy + (e.rawY - dy).toInt()
+                    winUpdate(target, lp)
+                }
+                MotionEvent.ACTION_UP -> onDone()
+            }
+            true
+        }
+    }
+
+    /** دايرة قابلة للسحب (1 = الكليرك، 2 = الويزرد). مركزها هو نقطة الضغط. */
+    private inner class Marker(label: String, color: Int, val key: String) {
+        val size = dp(44)
+        val view = TextView(this@SwapService)
+        val lp: WindowManager.LayoutParams
+        var shown = false
+
+        init {
+            view.text = label
+            view.gravity = Gravity.CENTER
+            view.setTextColor(Color.WHITE)
+            view.textSize = 16f
+            view.setTypeface(view.typeface, Typeface.BOLD)
+            view.background = Ui.oval(this@SwapService, color)
+            val saved = Prefs.getPt(this@SwapService, key)
+            val dm = resources.displayMetrics
+            val cx = saved?.x ?: (dm.widthPixels * (if (key == "cle") 0.78f else 0.88f)).toInt()
+            val cy = saved?.y ?: (dm.heightPixels * 0.55f).toInt()
+            lp = newLp(size, size, cx - size / 2, cy - size / 2)
+            makeDraggable(view, view, lp)
+        }
+
+        fun show() {
+            if (!shown) shown = winAdd(view, lp)
+        }
+
+        fun hide() {
+            if (shown) {
+                winRemove(view)
+                shown = false
+            }
+        }
+
+        fun center(): Prefs.Pt {
+            if (shown && view.isAttachedToWindow && view.width > 0) {
+                val l = IntArray(2)
+                view.getLocationOnScreen(l)
+                return Prefs.Pt(l[0] + view.width / 2, l[1] + view.height / 2)
+            }
+            return Prefs.Pt(lp.x + size / 2, lp.y + size / 2)
+        }
+    }
+
+    /** الإطار الأخضر: بيتقسّم لخانات مربعة (ضلعها = ارتفاع الإطار)، كل خانة = أيقونة. */
+    private inner class FrameView(ctx: Context) : View(ctx) {
+        private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF2EA043.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = dp(2).toFloat()
+        }
+        private val grid = Paint().apply {
+            color = 0xCC2EA043.toInt()
+            strokeWidth = dp(1).toFloat()
+        }
+        private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            canvas.drawRect(1f, 1f, w - 1f, h - 1f, border)
+            if (h > 4f) {
+                var x = h
+                while (x < w - 2f) {
+                    canvas.drawLine(x, 0f, x, h, grid)
+                    x += h
+                }
+            }
+            canvas.drawCircle(w - dp(9), h - dp(9), dp(7).toFloat(), dot)
+        }
+    }
+
+    /** سحب الإطار من أي مكان، وتكبيره/تصغيره من النقطة البيضاء في الركن السفلي. */
+    private fun attachFrameTouch(v: View, lp: WindowManager.LayoutParams) {
+        var mode = 0
+        var sx = 0
+        var sy = 0
+        var sw = 0
+        var sh = 0
+        var dx = 0f
+        var dy = 0f
+        v.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    val hz = minOf(dp(36), v.width / 3, v.height / 2)
+                    mode = if (e.x > v.width - hz && e.y > v.height - hz) 2 else 1
+                    sx = lp.x
+                    sy = lp.y
+                    sw = lp.width
+                    sh = lp.height
+                    dx = e.rawX
+                    dy = e.rawY
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val mx = (e.rawX - dx).toInt()
+                    val my = (e.rawY - dy).toInt()
+                    if (mode == 1) {
+                        lp.x = sx + mx
+                        lp.y = sy + my
+                    } else {
+                        lp.width = maxOf(dp(40), sw + mx)
+                        lp.height = maxOf(dp(24), sh + my)
                     }
+                    winUpdate(v, lp)
+                    v.invalidate()
                 }
             }
             true
         }
     }
 
-    private fun smallButton(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label
-        textSize = 11f
-        isAllCaps = false
-        minHeight = 0
-        minimumHeight = 0
-        minWidth = 0
-        minimumWidth = 0
-        setPadding(dp(8), dp(4), dp(8), dp(4))
-        setOnClickListener { onClick() }
-    }
-
-    fun showOverlay() {
-        if (panel != null) {
-            showMarkers()
-            return
+    private fun ensureMarkers() {
+        if (m1 == null) m1 = Marker("1", 0xDDE5484D.toInt(), "cle")
+        if (m2 == null) m2 = Marker("2", 0xDD3B82F6.toInt(), "wiz")
+        if (frame == null) {
+            val saved = Prefs.getBox(this)
+            val lp = newLp(saved?.w ?: dp(200), saved?.h ?: dp(40), saved?.x ?: dp(60), saved?.y ?: dp(60))
+            val fv = FrameView(this)
+            attachFrameTouch(fv, lp)
+            frame = fv
+            frameLp = lp
         }
-        val dm = resources.displayMetrics
-        val sp = Prefs.sp(this)
-        val size = dp(36)
-
-        // الدوائر
-        val colors = intArrayOf(0xAAE53935.toInt(), 0xAA1E88E5.toInt(), 0xAA43A047.toInt())
-        val keys = arrayOf("swap", "skill", "watch")
-        markers.clear()
-        for (i in 0..2) {
-            val cx = sp.getInt(keys[i] + "X", dm.widthPixels / 2 + (i - 1) * dp(70))
-            val cy = sp.getInt(keys[i] + "Y", dm.heightPixels / 2)
-            val tv = TextView(this).apply {
-                text = (i + 1).toString()
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                textSize = 14f
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(colors[i])
-                    setStroke(dp(2), Color.WHITE)
-                }
-            }
-            val lp = newLp(size, size, cx - size / 2, cy - size / 2)
-            makeDraggable(tv, tv, lp)
-            markers.add(Marker(tv, lp))
-        }
-
-        // اللوحة
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(8))
-            background = GradientDrawable().apply {
-                setColor(0xDD202020.toInt())
-                cornerRadius = dp(10).toFloat()
-            }
-        }
-        val handle = TextView(this).apply {
-            text = "≡ Swap Bot  (اسحب)"
-            setTextColor(Color.WHITE)
-            textSize = 13f
-        }
-        val hint = TextView(this).apply {
-            text = "1 تبديل  •  2 اسكل  •  3 أيقونة"
-            setTextColor(0xFFB0BEC5.toInt())
-            textSize = 10f
-        }
-        statusView = TextView(this).apply {
-            text = "جاهز"
-            setTextColor(0xFF80CBC4.toInt())
-            textSize = 11f
-        }
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        calBtn = smallButton("معايرة") { calibrate() }
-        startBtn = smallButton("▶ ابدأ") { toggle() }
-        val closeBtn = smallButton("✕") { hideOverlay() }
-        row.addView(calBtn)
-        row.addView(startBtn)
-        row.addView(closeBtn)
-        box.addView(handle)
-        box.addView(hint)
-        box.addView(statusView)
-        box.addView(row)
-
-        val plp = newLp(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, dp(12), dp(120))
-        makeDraggable(handle, box, plp)
-        wm.addView(box, plp)
-        panel = box
-
-        showMarkers()
-    }
-
-    fun hideOverlay() {
-        running = false
-        hideMarkers()
-        panel?.let {
-            try {
-                wm.removeView(it)
-            } catch (_: Exception) {
-            }
-        }
-        panel = null
-        statusView = null
-        startBtn = null
-        calBtn = null
     }
 
     private fun showMarkers() {
-        for (m in markers) {
-            if (!m.shown) {
-                try {
-                    wm.addView(m.view, m.lp)
-                    m.shown = true
-                } catch (_: Exception) {
-                }
-            }
-        }
+        m1?.show()
+        m2?.show()
+        val f = frame
+        val lp = frameLp
+        if (f != null && lp != null && !frameShown) frameShown = winAdd(f, lp)
     }
 
     private fun hideMarkers() {
-        for (m in markers) {
-            if (m.shown) {
-                try {
-                    wm.removeView(m.view)
-                } catch (_: Exception) {
-                }
-                m.shown = false
+        m1?.hide()
+        m2?.hide()
+        val f = frame
+        if (f != null && frameShown) {
+            winRemove(f)
+            frameShown = false
+        }
+    }
+
+    private fun frameBox(): Prefs.Box? {
+        val f = frame ?: return null
+        val lp = frameLp ?: return null
+        if (frameShown && f.isAttachedToWindow && f.width > 0) {
+            val l = IntArray(2)
+            f.getLocationOnScreen(l)
+            return Prefs.Box(l[0], l[1], f.width, f.height)
+        }
+        return Prefs.Box(lp.x, lp.y, lp.width, lp.height)
+    }
+
+    private fun savePositions() {
+        m1?.let { Prefs.setPt(this, "cle", it.center()) }
+        m2?.let { Prefs.setPt(this, "wiz", it.center()) }
+        frameBox()?.let { Prefs.setBox(this, it) }
+    }
+
+    // ================================================================ الشريط العايم
+
+    fun showOverlay(openSetup: Boolean) {
+        main.post {
+            try {
+                ensurePanel()
+                if (openSetup) enterSetup(1)
+            } catch (t: Throwable) {
+                Diag.err("showOverlay", t)
             }
         }
     }
 
-    private fun setStatus(t: String) {
-        main.post { statusView?.text = t }
-    }
-
-    private fun updatePanel() {
+    fun hideOverlay() {
         main.post {
-            startBtn?.text = if (running) "■ وقف" else "▶ ابدأ"
-            calBtn?.isEnabled = !running
+            running = false
+            hideOverlayNow()
         }
     }
 
-    // ---------------------------------------------------------------- حفظ النقاط والمعايرة
-
-    /** مركز الدائرة على الشاشة. */
-    private fun center(m: Marker): Pair<Int, Int> {
-        return if (m.view.isAttachedToWindow) {
-            val loc = IntArray(2)
-            m.view.getLocationOnScreen(loc)
-            Pair(loc[0] + m.view.width / 2, loc[1] + m.view.height / 2)
-        } else {
-            Pair(m.lp.x + m.lp.width / 2, m.lp.y + m.lp.height / 2)
-        }
-    }
-
-    private fun savePositions() {
-        if (markers.size < 3 || !markers[0].shown) return
-        val keys = arrayOf("swap", "skill", "watch")
-        val e = Prefs.sp(this).edit()
-        for (i in 0..2) {
-            val (cx, cy) = center(markers[i])
-            e.putInt(keys[i] + "X", cx)
-            e.putInt(keys[i] + "Y", cy)
-        }
-        e.apply()
-    }
-
-    private fun calibrate() {
-        if (running) return
-        savePositions()
-        val sp = Prefs.sp(this)
-        val wx = sp.getInt("watchX", -1)
-        val wy = sp.getInt("watchY", -1)
+    private fun hideOverlayNow() {
         hideMarkers()
-        setStatus("أقرأ اللون...")
+        panel?.let { winRemove(it) }
+        panel = null
+        statusTv = null
+        toggleBtn = null
+        setupBtn = null
+        closeBtn = null
+        setupBox = null
+        stepTitle = null
+        stepText = null
+        prevBtn = null
+        nextBtn = null
+        setupStep = 0
+        m1 = null
+        m2 = null
+        frame = null
+        frameLp = null
+        frameShown = false
+    }
+
+    private fun ensurePanel() {
+        if (panel != null) return
+        if (wm == null) wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.background = Ui.bg(this, Ui.BAR, 14)
+        root.setPadding(dp(10), dp(8), dp(10), dp(8))
+
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+
+        val handle = Ui.text(this, "⠿", 22f, Ui.SUB)
+        handle.setPadding(dp(4), 0, dp(10), 0)
+
+        val st = Ui.text(this, "جاهز", 13f, Ui.TEXT, true)
+        st.minWidth = dp(110)
+        st.maxWidth = dp(230)
+        st.setPadding(0, 0, dp(8), 0)
+
+        val tg = Ui.btn(this, "▶ ابدأ", Ui.GREEN, 13f) { toggleBot() }
+        val sb = Ui.btn(this, "⚙", Ui.BLUE, 13f) { onSetupButton() }
+        val cb = Ui.btn(this, "✕", Ui.GRAY, 13f) { hideOverlay() }
+
+        row.addView(handle)
+        row.addView(st)
+        for (b in listOf(tg, sb, cb)) {
+            val p = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            p.leftMargin = dp(6)
+            row.addView(b, p)
+        }
+        root.addView(row)
+
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.visibility = View.GONE
+        box.setPadding(0, dp(8), 0, 0)
+
+        val tt = Ui.text(this, "", 14f, Ui.AMBER, true)
+        val tx = Ui.text(this, "", 13f, Ui.TEXT)
+        tx.maxWidth = dp(300)
+        tx.setPadding(0, dp(4), 0, dp(8))
+        val nav = LinearLayout(this)
+        nav.orientation = LinearLayout.HORIZONTAL
+        val pv = Ui.btn(this, "◂ رجوع", Ui.GRAY, 13f) { onPrev() }
+        val nx = Ui.btn(this, "التالي ▸", Ui.BLUE, 13f) { onNext() }
+        nav.addView(pv)
+        val np = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        np.leftMargin = dp(8)
+        nav.addView(nx, np)
+        box.addView(tt)
+        box.addView(tx)
+        box.addView(nav)
+        root.addView(box)
+
+        val pos = Prefs.getBarPos(this)
+        val lp = newLp(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            pos?.x ?: dp(16),
+            pos?.y ?: (resources.displayMetrics.heightPixels * 0.6f).toInt()
+        )
+        makeDraggable(handle, root, lp) { Prefs.setBarPos(this, Prefs.Pt(lp.x, lp.y)) }
+
+        if (winAdd(root, lp)) {
+            panel = root
+            statusTv = st
+            toggleBtn = tg
+            setupBtn = sb
+            closeBtn = cb
+            setupBox = box
+            stepTitle = tt
+            stepText = tx
+            prevBtn = pv
+            nextBtn = nx
+            applyRunUi(running)
+            st.text = if (Prefs.isSetupDone(this)) "جاهز — اضغط ابدأ" else "محتاج إعداد (اضغط ⚙)"
+        }
+    }
+
+    private fun applyRunUi(isRunning: Boolean) {
+        toggleBtn?.text = if (isRunning) "■ وقف" else "▶ ابدأ"
+        toggleBtn?.background = Ui.bg(this, if (isRunning) Ui.RED else Ui.GREEN, 10)
+        setupBtn?.visibility = if (isRunning) View.GONE else View.VISIBLE
+        closeBtn?.visibility = if (isRunning) View.GONE else View.VISIBLE
+    }
+
+    // ================================================================ معالج الإعداد
+
+    private fun onSetupButton() {
+        if (running) return
+        if (setupStep == 0) enterSetup(1) else exitSetup()
+    }
+
+    private fun enterSetup(step: Int) {
+        if (running) return
+        ensurePanel()
+        ensureMarkers()
+        setupStep = step
+        if (step < 4) showMarkers()
+        updateSetupUi(0)
+    }
+
+    private fun exitSetup() {
+        savePositions()
+        hideMarkers()
+        setupStep = 0
+        setupBox?.visibility = View.GONE
+        setStatus(if (Prefs.isSetupDone(this)) "جاهز — اضغط ابدأ" else "محتاج إعداد (اضغط ⚙)")
+    }
+
+    private fun onNext() {
+        when (setupStep) {
+            1 -> enterSetup(2)
+            2 -> enterSetup(3)
+            3 -> testLearn()
+            4 -> {
+                Prefs.setSetupDone(this, true)
+                exitSetup()
+                toast("تم الإعداد ✓ اضغط ▶ ابدأ")
+            }
+        }
+    }
+
+    private fun onPrev() {
+        when (setupStep) {
+            2 -> enterSetup(1)
+            3 -> enterSetup(2)
+            4 -> enterSetup(3)
+        }
+    }
+
+    private fun updateSetupUi(count: Int) {
+        val box = setupBox ?: return
+        box.visibility = View.VISIBLE
+        val title = stepTitle
+        val text = stepText
+        val pv = prevBtn
+        val nx = nextBtn
+        when (setupStep) {
+            1 -> {
+                title?.text = "الخطوة 1 من 3 — زر الكليرك"
+                text?.text = "اسحب الدايرة الحمراء (1) وحطها بالظبط فوق زر تبديل السلاح للكليرك."
+                pv?.visibility = View.GONE
+                nx?.text = "التالي ▸"
+            }
+            2 -> {
+                title?.text = "الخطوة 2 من 3 — زر الويزرد"
+                text?.text = "اسحب الدايرة الزرقاء (2) وحطها بالظبط فوق زر تبديل السلاح للويزرد."
+                pv?.visibility = View.VISIBLE
+                nx?.text = "التالي ▸"
+            }
+            3 -> {
+                title?.text = "الخطوة 3 من 3 — أيقونات البافات"
+                text?.text = "ظبط الإطار الأخضر على صف أيقونات بافات الكليرك، والبافات كلها شغّالة. " +
+                    "اسحبه لتحريكه، وكبّره أو صغّره من النقطة البيضاء في الركن لحد ما كل خانة بين الخطوط " +
+                    "تبقى أيقونة واحدة. ولا تخلّي الشريط ده فوق الأيقونات."
+                pv?.visibility = View.VISIBLE
+                nx?.text = "اختبار ✓"
+            }
+            4 -> {
+                title?.text = "النتيجة"
+                text?.text = "اتعرّفت على $count أيقونة ✓\n" +
+                    "لو العدد غلط ارجع وظبط الإطار. لما تضغط ابدأ البوت بيتعلّم الأيقونات من جديد " +
+                    "(فخلّي كل البافات شغّالة وقتها)."
+                pv?.visibility = View.VISIBLE
+                nx?.text = "تم ✓"
+            }
+        }
+        m1?.view?.alpha = if (setupStep == 1) 1f else 0.45f
+        m2?.view?.alpha = if (setupStep == 2) 1f else 0.45f
+        frame?.alpha = if (setupStep == 3) 1f else 0.45f
+    }
+
+    private fun testLearn() {
+        savePositions()
+        val box = Prefs.getBox(this)
+        if (box == null || box.w < dp(30) || box.h < dp(16)) {
+            stepText?.text = "الإطار صغير أوي. كبّره من النقطة البيضاء."
+            return
+        }
+        val pts = listOfNotNull(Prefs.getPt(this, "cle"), Prefs.getPt(this, "wiz"))
+        if (panelHits(box, pts)) {
+            toast("الشريط فوق الإطار أو الدواير، اسحبه لمكان بعيد")
+            return
+        }
+        hideMarkers()
+        setStatus("بختبر…")
         Thread {
-            Thread.sleep(450) // انتظر اختفاء الدوائر من الشاشة
-            val c = grabColor(wx, wy)
-            main.post {
-                if (c != null) {
-                    sp.edit().putInt("onColor", c).apply()
-                    setStatus("تمت المعايرة ✓")
-                    toast("تم حفظ لون الأيقونة")
-                } else {
-                    setStatus("فشلت المعايرة")
-                    toast("تعذرت قراءة الشاشة (ممكن اللعبة تمنع لقطات الشاشة)")
+            try {
+                Thread.sleep(450)
+                val px = grabRegion(box)
+                main.post {
+                    if (px == null) {
+                        showMarkers()
+                        stepText?.text = if (lastShotError == 6)
+                            "اللعبة بتمنع لقطات الشاشة. جرّب وضع المؤقت من إعدادات التطبيق."
+                        else
+                            "ما قدرتش أقرا الشاشة. تأكد إن الإطار جوه الشاشة وحاول تاني."
+                        setStatus("فشل الاختبار")
+                    } else {
+                        val n = thumbs(px, box.w, box.h).size
+                        Diag.log("اختبار الإعداد: $n أيقونة (${box.w}×${box.h})")
+                        setupStep = 4
+                        updateSetupUi(n)
+                        setStatus("تمام ✓")
+                    }
                 }
-                if (panel != null) showMarkers()
+            } catch (t: Throwable) {
+                Diag.err("testLearn", t)
+                main.post { showMarkers() }
             }
         }.start()
     }
 
-    // ---------------------------------------------------------------- التشغيل
+    // ================================================================ تشغيل / إيقاف
 
-    private fun toggle() {
-        if (running) {
-            running = false
-            return
-        }
-        savePositions()
-        val sp = Prefs.sp(this)
-        if (sp.getString("mode", "detect") == "detect" && !sp.contains("onColor")) {
-            toast("اضغط «معايرة» أولاً والأيقونة شغالة")
-            return
-        }
-        hideMarkers()
-        running = true
-        updatePanel()
-        setStatus("يشتغل")
-        Thread { runLoop() }.also {
-            it.isDaemon = true
-            it.start()
+    fun toggleBot() {
+        main.post {
+            if (running) {
+                running = false
+            } else {
+                startBot()
+            }
         }
     }
 
-    private fun sleepRun(ms: Long) {
+    private fun panelRect(): Rect? {
+        val p = panel ?: return null
+        if (!p.isAttachedToWindow || p.width <= 0) return null
+        val l = IntArray(2)
+        p.getLocationOnScreen(l)
+        return Rect(l[0], l[1], l[0] + p.width, l[1] + p.height)
+    }
+
+    /** الشريط العايم لو كان فوق الإطار أو فوق نقط الضغط، البوت هيقرا الشريط نفسه أو يضغط عليه. */
+    private fun panelHits(box: Prefs.Box?, pts: List<Prefs.Pt>): Boolean {
+        val r = panelRect() ?: return false
+        val g = dp(6)
+        if (box != null && Rect.intersects(r, Rect(box.x - g, box.y - g, box.x + box.w + g, box.y + box.h + g))) return true
+        val k = dp(26)
+        for (p in pts) {
+            if (Rect.intersects(r, Rect(p.x - k, p.y - k, p.x + k, p.y + k))) return true
+        }
+        return false
+    }
+
+    private fun startBot() {
+        if (running) return
+        if (setupStep != 0) {
+            toast("كمّل خطوات الإعداد الأول")
+            return
+        }
+        val cle = Prefs.getPt(this, "cle")
+        val wiz = Prefs.getPt(this, "wiz")
+        val box = Prefs.getBox(this)
+        if (!Prefs.isSetupDone(this) || cle == null || wiz == null || box == null) {
+            enterSetup(1)
+            toast("لازم تعمل الإعداد مرة واحدة الأول")
+            return
+        }
+        ensurePanel()
+        if (panelHits(if (Prefs.isTimer(this)) null else box, listOf(cle, wiz))) {
+            setStatus("حرّك الشريط بعيد عن الأيقونات")
+            toast("الشريط العايم فوق الأيقونات أو أزرار السلاح، اسحبه بعيد")
+            return
+        }
+        endMsg = null
+        running = true
+        runGen++
+        val gen = runGen
+        applyRunUi(true)
+        Diag.log("▶ ابدأ (${if (Prefs.isTimer(this)) "مؤقت" else "تلقائي"})")
+        if (!KeepAliveService.running) KeepAliveService.start(this)
+        val t = Thread { runLoop(gen, cle, wiz, box) }
+        t.isDaemon = true
+        t.name = "swap-loop"
+        t.start()
+    }
+
+    private fun alive(gen: Int) = running && gen == runGen
+
+    private fun stopWith(msg: String) {
+        endMsg = msg
+        running = false
+    }
+
+    private fun sleepRun(gen: Int, ms: Long) {
         var left = ms
-        while (running && left > 0) {
+        while (alive(gen) && left > 0) {
             val s = minOf(50L, left)
             Thread.sleep(s)
             left -= s
         }
     }
 
-    private fun dist(a: Int, b: Int) = maxOf(
-        abs(Color.red(a) - Color.red(b)),
-        abs(Color.green(a) - Color.green(b)),
-        abs(Color.blue(a) - Color.blue(b))
-    )
+    private fun finishRun(gen: Int) {
+        if (gen != runGen) return
+        running = false
+        applyRunUi(false)
+        val m = endMsg
+        setStatus(m ?: "متوقف")
+        if (m != null) toast(m)
+        Diag.log("■ وقف: ${m ?: "بإيدك"}")
+    }
 
-    private fun runLoop() {
-        val sp = Prefs.sp(this)
-        val mode = sp.getString("mode", "detect")
-        val period = (sp.getFloat("period", 60f).coerceAtLeast(1f) * 1000).toLong()
-        val tol = sp.getFloat("tol", 40f).toInt().coerceAtLeast(1)
-        val d1 = (sp.getFloat("d1", 0.6f).coerceAtLeast(0.1f) * 1000).toLong()
-        val d2 = (sp.getFloat("d2", 1.2f).coerceAtLeast(0.1f) * 1000).toLong()
-        val d3 = (sp.getFloat("d3", 0.6f).coerceAtLeast(0.1f) * 1000).toLong()
-        val runNow = sp.getBoolean("runNow", true)
-
-        val sx = sp.getInt("swapX", -1).toFloat()
-        val sy = sp.getInt("swapY", -1).toFloat()
-        val kx = sp.getInt("skillX", -1).toFloat()
-        val ky = sp.getInt("skillY", -1).toFloat()
-        val wx = sp.getInt("watchX", -1)
-        val wy = sp.getInt("watchY", -1)
-        val onColor = sp.getInt("onColor", 0)
-
-        var count = 0
-        fun doSequence() {
-            if (!running) return
-            tap(sx, sy)            // للكليرك
-            sleepRun(d1)
-            if (!running) return
-            tap(kx, ky)            // تفعيل الاسكل
-            sleepRun(d2)
-            if (!running) return
-            tap(sx, sy)            // رجوع للاستاف
-            sleepRun(d3)
-            count++
-            setStatus("يشتغل • فعّلت $count مرة")
-        }
-
+    private fun runLoop(gen: Int, cle: Prefs.Pt, wiz: Prefs.Pt, box: Prefs.Box) {
         try {
-            if (mode == "timer") {
-                var next = System.currentTimeMillis() + if (runNow) 0 else period
-                while (running) {
-                    if (System.currentTimeMillis() >= next) {
-                        doSequence()
-                        next = System.currentTimeMillis() + period
-                    }
-                    sleepRun(100)
-                }
-            } else {
-                var fails = 0
-                while (running) {
-                    val c = grabColor(wx, wy)
-                    if (c == null) {
-                        fails++
-                        if (fails == 10) toast("ما أقدر أقرأ الشاشة، ممكن اللعبة تمنع اللقطات")
-                    } else {
-                        fails = 0
-                        if (dist(c, onColor) > tol) {
-                            doSequence()
-                            // انتظر رجوع الأيقونة (حد أقصى 6 ثواني)
-                            val t0 = System.currentTimeMillis()
-                            while (running && System.currentTimeMillis() - t0 < 6000) {
-                                val c2 = grabColor(wx, wy)
-                                if (c2 != null && dist(c2, onColor) <= tol) break
-                                sleepRun(700)
-                            }
-                        }
-                    }
-                    sleepRun(700) // حد أدنى بين لقطات الشاشة في أندرويد
-                }
-            }
+            val cfg = Cfg(this)
+            if (cfg.timer) timerLoop(gen, cfg, cle, wiz) else autoLoop(gen, cfg, cle, wiz, box)
+        } catch (t: Throwable) {
+            Diag.err("runLoop", t)
+            endMsg = "حصل خطأ: ${t.javaClass.simpleName}. افتح التطبيق وانسخ التقرير"
         } finally {
-            running = false
-            main.post {
-                if (panel != null) showMarkers()
-                updatePanel()
-                setStatus("متوقف")
-            }
+            main.post { finishRun(gen) }
         }
     }
 
-    // ---------------------------------------------------------------- النقر وقراءة اللون
+    private fun timerLoop(gen: Int, cfg: Cfg, cle: Prefs.Pt, wiz: Prefs.Pt) {
+        var next = System.currentTimeMillis()
+        var n = 0
+        while (alive(gen)) {
+            val left = next - System.currentTimeMillis()
+            if (left <= 0) {
+                setStatus("بدّلت للكليرك…")
+                tap(cle)
+                sleepRun(gen, cfg.holdMs)
+                setStatus("رجّعت للويزرد…")
+                tap(wiz)
+                sleepRun(gen, cfg.switchMs)
+                n++
+                next = System.currentTimeMillis() + cfg.periodMs
+            } else {
+                setStatus("الدورة الجاية بعد ${left / 1000 + 1} ث (تمت $n)")
+            }
+            sleepRun(gen, 250)
+        }
+    }
 
-    private fun tap(x: Float, y: Float): Boolean {
+    private fun autoLoop(gen: Int, cfg: Cfg, cle: Prefs.Pt, wiz: Prefs.Pt, box: Prefs.Box) {
+        setStatus("بتعلّم الأيقونات…")
+        sleepRun(gen, 500)
+        val first = grabRegion(box)
+        if (first == null) {
+            stopWith(
+                if (lastShotError == 6) "اللعبة بتمنع لقطات الشاشة. غيّر الوضع للمؤقت من الإعدادات"
+                else "ما قدرتش أقرا الشاشة، راجع الإطار وحاول تاني"
+            )
+            return
+        }
+        val refs = thumbs(first, box.w, box.h)
+        Diag.log("بدأت المراقبة: ${refs.size} أيقونة")
+        var bad = 0
+        var cycles = 0
+        var failedCycles = 0
+        var readFails = 0
+        while (alive(gen)) {
+            val px = grabRegion(box)
+            if (px == null) {
+                readFails++
+                if (readFails >= 8) {
+                    stopWith(
+                        if (lastShotError == 6) "اللعبة بتمنع لقطات الشاشة. غيّر الوضع للمؤقت من الإعدادات"
+                        else "الشاشة مش بتتقرا (كود $lastShotError)"
+                    )
+                    return
+                }
+                sleepRun(gen, 700)
+                continue
+            }
+            readFails = 0
+            val missing = countMissing(refs, thumbs(px, box.w, box.h), cfg.tol)
+            setStatus(
+                if (missing == 0) "بيراقب ${refs.size}/${refs.size} ✓ (تمت $cycles)"
+                else "ناقص $missing أيقونة…"
+            )
+            bad = if (missing > 0) bad + 1 else 0
+            if (bad >= 2) {
+                bad = 0
+                val ok = cycle(gen, cfg, cle, wiz, box, refs)
+                cycles++
+                failedCycles = if (ok) 0 else failedCycles + 1
+                if (failedCycles >= 3) {
+                    stopWith("الأيقونات ما رجعتش 3 مرات ورا بعض، وقفت. تأكد إن الصيد التلقائي شغّال")
+                    return
+                }
+                sleepRun(gen, 1000)
+            }
+            sleepRun(gen, cfg.scanMs)
+        }
+    }
+
+    private fun cycle(gen: Int, cfg: Cfg, cle: Prefs.Pt, wiz: Prefs.Pt, box: Prefs.Box, refs: List<FloatArray>): Boolean {
+        Diag.log("أيقونة اختفت → كليرك")
+        setStatus("بدّلت للكليرك…")
+        tap(cle)
+        sleepRun(gen, cfg.switchMs)
+        setStatus("بستنى الأيقونات ترجع…")
+        val ok = waitIcons(gen, cfg, box, refs)
+        setStatus(if (ok) "رجّعت للويزرد…" else "الأيقونات ما رجعتش — برجّع للويزرد")
+        tap(wiz)
+        sleepRun(gen, cfg.switchMs)
+        Diag.log(if (ok) "رجعت الأيقونات → ويزرد" else "انتهت المهلة والأيقونات ما رجعتش → ويزرد")
+        return ok
+    }
+
+    private fun waitIcons(gen: Int, cfg: Cfg, box: Prefs.Box, refs: List<FloatArray>): Boolean {
+        val t0 = System.currentTimeMillis()
+        var good = 0
+        sleepRun(gen, 1200)
+        while (alive(gen) && System.currentTimeMillis() - t0 < cfg.verifyMs) {
+            val px = grabRegion(box)
+            if (px != null) {
+                val miss = countMissing(refs, thumbs(px, box.w, box.h), cfg.tol)
+                setStatus(if (miss == 0) "الأيقونات رجعت ✓" else "بستنى ($miss ناقصة)…")
+                if (miss == 0) {
+                    good++
+                    if (good >= 2) return true
+                } else {
+                    good = 0
+                }
+            }
+            sleepRun(gen, cfg.scanMs)
+        }
+        return false
+    }
+
+    // ================================================================ مقارنة الأيقونات
+
+    /** يقسم صورة الإطار لخانات مربعة (ضلعها = ارتفاع الإطار) ويرجع صورة مصغّرة لكل خانة. */
+    private fun thumbs(px: IntArray, w: Int, h: Int): List<FloatArray> {
+        val cell = h
+        val n = maxOf(1, Math.round(w.toFloat() / cell))
+        val out = ArrayList<FloatArray>()
+        for (k in 0 until n) {
+            val t = FloatArray(THUMB * THUMB * 3)
+            val cnt = IntArray(THUMB * THUMB)
+            val x0 = k * cell
+            for (yy in 0 until h) {
+                val ty = yy * THUMB / h
+                for (xx in 0 until cell) {
+                    val gx = x0 + xx
+                    if (gx >= w) break
+                    val tx = xx * THUMB / cell
+                    val p = px[yy * w + gx]
+                    val idx = ty * THUMB + tx
+                    t[idx * 3] = t[idx * 3] + Color.red(p)
+                    t[idx * 3 + 1] = t[idx * 3 + 1] + Color.green(p)
+                    t[idx * 3 + 2] = t[idx * 3 + 2] + Color.blue(p)
+                    cnt[idx]++
+                }
+            }
+            for (i in 0 until THUMB * THUMB) {
+                if (cnt[i] > 0) {
+                    val c = cnt[i].toFloat()
+                    t[i * 3] = t[i * 3] / c
+                    t[i * 3 + 1] = t[i * 3 + 1] / c
+                    t[i * 3 + 2] = t[i * 3 + 2] / c
+                }
+            }
+            out.add(t)
+        }
+        return out
+    }
+
+    private fun tdist(a: FloatArray, b: FloatArray): Float {
+        var s = 0f
+        for (i in a.indices) s += abs(a[i] - b[i])
+        return s / a.size
+    }
+
+    /** كام أيقونة من المتعلَّمة ملقتهاش في الصورة الحالية (بغض النظر عن ترتيبها). */
+    private fun countMissing(refs: List<FloatArray>, cur: List<FloatArray>, tol: Float): Int {
+        val used = BooleanArray(cur.size)
+        var missing = 0
+        for (r in refs) {
+            var best = -1
+            var bd = Float.MAX_VALUE
+            for (i in cur.indices) {
+                if (used[i]) continue
+                val d = tdist(r, cur[i])
+                if (d < bd) {
+                    bd = d
+                    best = i
+                }
+            }
+            if (best >= 0 && bd <= tol) used[best] = true else missing++
+        }
+        return missing
+    }
+
+    // ================================================================ الضغط ولقطة الشاشة
+
+    private fun tap(p: Prefs.Pt): Boolean {
+        val x = p.x.coerceAtLeast(1).toFloat()
+        val y = p.y.coerceAtLeast(1).toFloat()
         val latch = CountDownLatch(1)
         val ok = AtomicBoolean(false)
-        val path = Path().apply { moveTo(x, y) }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
-            .build()
         main.post {
-            val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
-                override fun onCompleted(g: GestureDescription?) {
-                    ok.set(true)
-                    latch.countDown()
-                }
+            try {
+                val path = Path()
+                path.moveTo(x, y)
+                val g = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
+                    .build()
+                val sent = dispatchGesture(g, object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        ok.set(true)
+                        latch.countDown()
+                    }
 
-                override fun onCancelled(g: GestureDescription?) {
-                    latch.countDown()
-                }
-            }, null)
-            if (!dispatched) latch.countDown()
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        latch.countDown()
+                    }
+                }, null)
+                if (!sent) latch.countDown()
+            } catch (t: Throwable) {
+                Diag.err("tap", t)
+                latch.countDown()
+            }
         }
         latch.await(2, TimeUnit.SECONDS)
+        if (!ok.get()) Diag.log("الضغطة على (${p.x}, ${p.y}) ما اتنفذتش")
         return ok.get()
     }
 
-    /** يرجع لون البكسل (x, y) على الشاشة أو null لو فشلت اللقطة. */
-    private fun grabColor(x: Int, y: Int): Int? {
+    /** بكسلات منطقة من الشاشة (w*h) أو null لو فشلت اللقطة أو المنطقة خارج الشاشة. */
+    private fun grabRegion(r: Prefs.Box): IntArray? {
         val latch = CountDownLatch(1)
-        val out = AtomicInteger(NO_COLOR)
+        val out = AtomicReference<IntArray?>(null)
         main.post {
             try {
                 takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
@@ -477,29 +956,38 @@ class SwapService : AccessibilityService() {
                             if (hw != null) {
                                 val sw = hw.copy(Bitmap.Config.ARGB_8888, false)
                                 if (sw != null) {
-                                    if (x in 0 until sw.width && y in 0 until sw.height) {
-                                        out.set(sw.getPixel(x, y))
+                                    if (r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0 &&
+                                        r.x + r.w <= sw.width && r.y + r.h <= sw.height
+                                    ) {
+                                        val arr = IntArray(r.w * r.h)
+                                        sw.getPixels(arr, 0, r.w, r.x, r.y, r.w, r.h)
+                                        out.set(arr)
+                                    } else if (shotErrors.add(-1)) {
+                                        Diag.log("الإطار خارج حدود الشاشة (${r.x},${r.y} ${r.w}×${r.h} / ${sw.width}×${sw.height})")
                                     }
                                     sw.recycle()
                                 }
                                 hw.recycle()
                             }
                             hb.close()
-                        } catch (_: Exception) {
+                        } catch (t: Throwable) {
+                            Diag.err("shot", t)
                         }
                         latch.countDown()
                     }
 
                     override fun onFailure(errorCode: Int) {
+                        lastShotError = errorCode
+                        if (shotErrors.add(errorCode)) Diag.log("لقطة الشاشة فشلت (كود $errorCode)")
                         latch.countDown()
                     }
                 })
-            } catch (_: Exception) {
+            } catch (t: Throwable) {
+                Diag.err("takeScreenshot", t)
                 latch.countDown()
             }
         }
         latch.await(3, TimeUnit.SECONDS)
-        val v = out.get()
-        return if (v == NO_COLOR) null else v
+        return out.get()
     }
 }

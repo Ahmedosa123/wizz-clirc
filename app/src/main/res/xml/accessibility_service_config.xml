@@ -5,4 +5,5 @@
     android:canPerformGestures="true"
     android:canTakeScreenshot="true"
     android:description="@string/service_desc"
-    android:notificationTimeout="100" />
+    android:notificationTimeout="100"
+    android:settingsActivity="com.example.swapbot.MainActivity" />

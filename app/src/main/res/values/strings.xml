@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="service_desc">يضغط على الشاشة بدلاً عنك ويقرأ لون نقطة محددة لتبديل السلاح وتفعيل الكليرك تلقائياً.</string>
+    <string name="app_name">Swap Bot</string>
+    <string name="service_desc">يضغط على أزرار تبديل السلاح بدالك، ويقرأ صف أيقونات البافات من الشاشة عشان يعرف إمتى يبدّل.</string>
 </resources>
