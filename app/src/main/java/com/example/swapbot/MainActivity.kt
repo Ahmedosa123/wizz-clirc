@@ -142,7 +142,7 @@ class MainActivity : Activity() {
         val gp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         gp.topMargin = dp(10)
         run.addView(go, gp)
-        val rc = Ui.btn(this, "🔄  إعادة الاتصال", Ui.BLUE, 15f) { reconnect() }
+        val rc = Ui.btn(this, "🔄  إعادة الاتصال ورجوع اللعبة", Ui.BLUE, 15f) { reconnect() }
         val rcp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         rcp.topMargin = dp(8)
         run.addView(rc, rcp)

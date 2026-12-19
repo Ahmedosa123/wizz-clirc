@@ -395,6 +395,25 @@ class SwapService : AccessibilityService() {
         }
     }
 
+    /** يفتح اللعبة أو يرجّعها للواجهة (لو اتفصلت أو خرجت منها). */
+    fun openGame() {
+        main.post {
+            try {
+                val gi = packageManager.getLaunchIntentForPackage(MainActivity.GAME_PKG)
+                if (gi != null) {
+                    gi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(gi)
+                    Diag.log("🎮 فتح اللعبة")
+                } else {
+                    toast("اللعبة مش متثبتة")
+                }
+            } catch (t: Throwable) {
+                Diag.err("openGame", t)
+                toast("ما قدرتش أفتح اللعبة")
+            }
+        }
+    }
+
     /** إعادة الاتصال: يوقف التشغيل ويعيد بناء اللوحة والنوافذ من الصفر من غير ما يمس الإعدادات. */
     fun reconnect() {
         main.post {
@@ -408,6 +427,7 @@ class SwapService : AccessibilityService() {
                 ensurePanel()
                 if (!Prefs.isSetupDone(this)) enterSetup(1)
                 toast("تمت إعادة الاتصال ✓")
+                openGame()
             } catch (t: Throwable) {
                 Diag.err("reconnect", t)
                 toast("فشلت إعادة الاتصال. اقفل الخدمة وافتحها من إعدادات الوصول")
@@ -466,11 +486,12 @@ class SwapService : AccessibilityService() {
 
         val tg = Ui.btn(this, "▶ ابدأ", Ui.GREEN, 13f) { toggleBot() }
         val sb = Ui.btn(this, "⚙", Ui.BLUE, 13f) { onSetupButton() }
+        val gb = Ui.btn(this, "🎮", Ui.AMBER, 13f) { openGame() }
         val cb = Ui.btn(this, "✕", Ui.GRAY, 13f) { hideOverlay() }
 
         row.addView(handle)
         row.addView(st)
-        for (b in listOf(tg, sb, cb)) {
+        for (b in listOf(tg, sb, gb, cb)) {
             val p = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             p.leftMargin = dp(6)
             row.addView(b, p)
