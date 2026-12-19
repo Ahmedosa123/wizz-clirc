@@ -35,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var batIcon: TextView
     private lateinit var guardIcon: TextView
     private lateinit var diagText: TextView
+    private lateinit var licStatus: TextView
     private lateinit var modeAuto: TextView
     private lateinit var modeTimer: TextView
     private lateinit var advBox: LinearLayout
@@ -101,6 +102,43 @@ class MainActivity : Activity() {
 
         root.addView(Ui.text(this, "Swap Bot", 28f, Ui.TEXT, true))
         root.addView(Ui.text(this, "تبديل تلقائي بين الكليرك والويزرد في Silkroad", 13f, Ui.SUB))
+
+        // ---- التفعيل
+        val lic = card()
+        lic.addView(Ui.text(this, "التفعيل", 16f, Ui.TEXT, true))
+        lic.addView(Ui.text(this, "رقم جهازك (ابعته لصاحب الكود):", 12f, Ui.SUB).also { it.setPadding(0, dp(8), 0, 0) })
+        val devRow = LinearLayout(this)
+        devRow.orientation = LinearLayout.HORIZONTAL
+        devRow.gravity = Gravity.CENTER_VERTICAL
+        val devTv = Ui.text(this, License.deviceId(this), 20f, Ui.AMBER, true)
+        devRow.addView(devTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        devRow.addView(Ui.btn(this, "نسخ", Ui.GRAY, 12f) {
+            val cm2 = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm2.setPrimaryClip(ClipData.newPlainText("device", License.deviceId(this)))
+            toast("اتنسخ ✓")
+        })
+        lic.addView(devRow)
+        val codeIn = android.widget.EditText(this)
+        codeIn.hint = "XXXX-XXXXXXXX"
+        codeIn.setTextColor(Ui.TEXT)
+        codeIn.setHintTextColor(Ui.SUB)
+        codeIn.textDirection = View.TEXT_DIRECTION_LTR
+        codeIn.isSingleLine = true
+        val cp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        cp.topMargin = dp(8)
+        lic.addView(codeIn, cp)
+        val act = Ui.btn(this, "تفعيل الكود", Ui.GREEN, 14f) {
+            val r = License.activate(this, codeIn.text.toString())
+            toast(if (r == "OK") "تم التفعيل ✓" else r)
+            refresh()
+        }
+        val ap = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        ap.topMargin = dp(8)
+        lic.addView(act, ap)
+        licStatus = Ui.text(this, "", 13f, Ui.SUB)
+        licStatus.setPadding(0, dp(8), 0, 0)
+        lic.addView(licStatus)
+        root.addView(lic)
 
         // ---- قائمة التحقق
         val checks = card()
@@ -299,6 +337,9 @@ class MainActivity : Activity() {
         val timer = Prefs.isTimer(this)
         modeAuto.background = Ui.bg(this, if (timer) Ui.GRAY else Ui.BLUE, 10)
         modeTimer.background = Ui.bg(this, if (timer) Ui.BLUE else Ui.GRAY, 10)
+        val ls = License.status(this)
+        licStatus.text = (if (ls.first) "✓ " else "✗ ") + ls.second
+        licStatus.setTextColor(if (ls.first) Ui.GREEN else Ui.RED)
         diagText.text = Diag.tail(25).ifEmpty { "(السجل فاضي)" }
     }
 

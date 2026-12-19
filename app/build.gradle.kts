@@ -10,7 +10,10 @@ android {
     namespace = "com.example.swapbot"
     compileSdk = 34
 
+    buildFeatures { buildConfig = true }
+
     defaultConfig {
+        buildConfigField("String", "LIC_SECRET", "\"${System.getenv("SWAPBOT_LICENSE_SECRET") ?: ""}\"")
         applicationId = "com.example.swapbot"
         minSdk = 30          // takeScreenshot في خدمة الوصول يحتاج أندرويد 11+
         targetSdk = 34

@@ -37,6 +37,8 @@ jobs:
           fi
 
       - name: Build release APK
+        env:
+          SWAPBOT_LICENSE_SECRET: ${{ secrets.SWAPBOT_LICENSE_SECRET }}
         run: gradle assembleRelease --no-daemon
 
       - name: Publish direct download link

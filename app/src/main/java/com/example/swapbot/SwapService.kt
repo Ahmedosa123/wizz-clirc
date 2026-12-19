@@ -749,6 +749,12 @@ class SwapService : AccessibilityService() {
             toast("كمّل خطوات الإعداد الأول")
             return
         }
+        if (!License.valid(this)) {
+            val st = License.status(this).second
+            setStatus(st)
+            toast("$st — فعّل الكود من التطبيق")
+            return
+        }
         val cle = Prefs.getPt(this, "cle")
         val wiz = Prefs.getPt(this, "wiz")
         val box = Prefs.getBox(this)
@@ -846,6 +852,10 @@ class SwapService : AccessibilityService() {
         var failedCycles = 0
         var readFails = 0
         while (alive(gen)) {
+            if (!License.valid(this)) {
+                stopWith("انتهت صلاحية الكود")
+                return
+            }
             val px = grabRegion(box)
             if (px == null) {
                 readFails++
