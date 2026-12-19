@@ -46,8 +46,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk SwapBot.apk
+          cp admin/build/outputs/apk/release/admin-release.apk SwapBotAdmin.apk
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest SwapBot.apk --latest --target "$GITHUB_SHA" \
+          gh release create latest SwapBot.apk SwapBotAdmin.apk --latest --target "$GITHUB_SHA" \
             --title "Swap Bot (build ${{ github.run_number }})" \
             --notes "آخر نسخة من Swap Bot. نزّل SwapBot.apk وثبّته."
 
