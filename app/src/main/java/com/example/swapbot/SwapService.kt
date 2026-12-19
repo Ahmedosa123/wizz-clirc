@@ -489,9 +489,23 @@ class SwapService : AccessibilityService() {
         val gb = Ui.btn(this, "🎮", Ui.AMBER, 13f) { openGame() }
         val cb = Ui.btn(this, "✕", Ui.GRAY, 13f) { hideOverlay() }
 
+        var minimized = false
+        val mn = Ui.btn(this, "—", Ui.GRAY, 13f) {}
+        mn.setOnClickListener {
+            minimized = !minimized
+            val vis = if (minimized) View.GONE else View.VISIBLE
+            st.visibility = vis
+            sb.visibility = vis
+            gb.visibility = vis
+            cb.visibility = vis
+            if (minimized) setupBox?.visibility = View.GONE
+            else if (setupStep != 0) setupBox?.visibility = View.VISIBLE
+            mn.text = if (minimized) "▣" else "—"
+        }
+
         row.addView(handle)
         row.addView(st)
-        for (b in listOf(tg, sb, gb, cb)) {
+        for (b in listOf(tg, sb, gb, mn, cb)) {
             val p = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             p.leftMargin = dp(6)
             row.addView(b, p)
