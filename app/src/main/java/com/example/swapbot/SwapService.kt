@@ -32,11 +32,11 @@ import kotlin.math.abs
 /**
  * خدمة الوصول — قلب البوت.
  *
- * الفكرة: لما أيقونة من بافات الكليرك تختفي، يبدّل للكليرك (الصيد التلقائي في اللعبة يعيد البافات)،
- * يستنى الأيقونات ترجع، وبعدين يرجّع للويزرد.
+ * الفكرة: لما الدم يقل عن النسبة المحددة، يبدّل للكليرك (الصيد التلقائي في اللعبة يعالج)،
+ * يستنى الدم يرجع، وبعدين يرجّع للويزرد.
  *
  * الواجهة: شريط عايم صغير (ابدأ/وقف) + معالج إعداد من 3 خطوات:
- *   دايرة 1 = زر الكليرك، دايرة 2 = زر الويزرد، شريط أحمر = صف أيقونات البافات.
+ *   دايرة 1 = زر الكليرك، دايرة 2 = زر الويزرد، شريط أحمر = شريط الدم.
  */
 class SwapService : AccessibilityService() {
 
@@ -49,7 +49,8 @@ class SwapService : AccessibilityService() {
     /** لقطة من الإعدادات وقت التشغيل. */
     private class Cfg(c: Context) {
         val timer = Prefs.isTimer(c)
-        val tol = Prefs.get(c, Prefs.TOL)
+        val hpLow = Prefs.get(c, Prefs.HPLOW)
+        val hpBack = Prefs.get(c, Prefs.HPBACK)
         val switchMs = (Prefs.get(c, Prefs.SWITCH) * 1000).toLong()
         val verifyMs = (Prefs.get(c, Prefs.VERIFY) * 1000).toLong()
         val periodMs = (Prefs.get(c, Prefs.PERIOD) * 1000).toLong()
@@ -112,6 +113,17 @@ class SwapService : AccessibilityService() {
         Prefs.migrateLayout(this)
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         Diag.log("خدمة الوصول اشتغلت")
+        // نظهر اللوحة فوراً عشان تلاقيها من أول لحظة
+        main.postDelayed({
+            try {
+                if (instance === this) {
+                    ensurePanel()
+                    if (!Prefs.isSetupDone(this)) enterSetup(1)
+                }
+            } catch (t: Throwable) {
+                Diag.err("autoShow", t)
+            }
+        }, 500)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -260,16 +272,12 @@ class SwapService : AccessibilityService() {
         }
     }
 
-    /** الشريط الأحمر: بيتقسّم لخانات مربعة (ضلعها = ارتفاع الإطار)، كل خانة = أيقونة. */
+    /** الشريط الأحمر: بيتحط فوق شريط الدم بالظبط. */
     private inner class FrameView(ctx: Context) : View(ctx) {
         private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFE5484D.toInt()
             style = Paint.Style.STROKE
             strokeWidth = dp(2).toFloat()
-        }
-        private val grid = Paint().apply {
-            color = 0xCCE5484D.toInt()
-            strokeWidth = dp(1).toFloat()
         }
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -280,14 +288,7 @@ class SwapService : AccessibilityService() {
             val w = width.toFloat()
             val h = height.toFloat()
             canvas.drawRect(1f, 1f, w - 1f, h - 1f, border)
-            if (h > 4f) {
-                var x = h
-                while (x < w - 2f) {
-                    canvas.drawLine(x, 0f, x, h, grid)
-                    x += h
-                }
-            }
-            canvas.drawCircle(w - dp(9), h - dp(9), dp(7).toFloat(), dot)
+            canvas.drawCircle(w - dp(8), h / 2f, minOf(dp(6).toFloat(), h / 2f - 1f), dot)
         }
     }
 
@@ -303,8 +304,8 @@ class SwapService : AccessibilityService() {
         v.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    val hz = minOf(dp(36), v.width / 3, v.height / 2)
-                    mode = if (e.x > v.width - hz && e.y > v.height - hz) 2 else 1
+                    val hz = minOf(dp(36), v.width / 3)
+                    mode = if (e.x > v.width - hz) 2 else 1
                     sx = lp.x
                     sy = lp.y
                     sw = lp.width
@@ -320,7 +321,7 @@ class SwapService : AccessibilityService() {
                         lp.y = sy + my
                     } else {
                         lp.width = maxOf(dp(40), sw + mx)
-                        lp.height = maxOf(dp(24), sh + my)
+                        lp.height = maxOf(dp(8), sh + my)
                     }
                     winUpdate(v, lp)
                     v.invalidate()
@@ -336,8 +337,8 @@ class SwapService : AccessibilityService() {
         if (frame == null) {
             val saved = Prefs.getBox(this)
             val dm = resources.displayMetrics
-            val fw = saved?.w ?: (dm.widthPixels * 0.8f).toInt()
-            val fh = saved?.h ?: dp(48)
+            val fw = saved?.w ?: (dm.widthPixels * 0.5f).toInt()
+            val fh = saved?.h ?: dp(14)
             val lp = newLp(fw, fh, saved?.x ?: ((dm.widthPixels - fw) / 2), saved?.y ?: (dm.heightPixels * 0.30f).toInt())
             val fv = FrameView(this)
             attachFrameTouch(fv, lp)
@@ -586,6 +587,92 @@ class SwapService : AccessibilityService() {
                 nx?.text = "التالي ▸"
             }
             3 -> {
+                title?.text = "الخطوة 3 من 3 — شريط الدم"
+                text?.text = "حط الشريط الأحمر فوق شريط الدم بتاعك بالظبط (الجزء اللي بيفضى لما الدم يقل). " +
+                    "اسحبه لتحريكه، ومن النقطة البيضاء في طرفه اسحب لتكبيره أو تصغيره. الدم لازم يكون كامل وقت الاختبار."
+                pv?.visibility = View.VISIBLE
+                nx?.text = "اختبار ✓"
+            }
+            4 -> {
+                Prefs.setSetupDone(this, true)
+                exitSetup()
+                toast("تم الإعداد ✓ اضغط ▶ ابدأ")
+            }
+        }
+    }
+
+    private fun onPrev() {
+        when (setupStep) {
+            2 -> enterSetup(1)
+            3 -> enterSetup(2)
+            4 -> enterSetup(3)
+        }
+    }
+
+    private fun updateSetupUi(count: Int) {
+        val box = setupBox ?: return
+        box.visibility = View.VISIBLE
+        val title = stepTitle
+        val text = stepText
+        val pv = prevBtn
+        val nx = nextBtn
+        when (setupStep) {
+            1 -> {
+                title?.text = "الخطوة 1 من 3 — زر الكليرك"
+                text?.text = "اسحب الدايرة الحمراء (1) وحطها بالظبط فوق زر تبديل السلاح للكليرك."
+                pv?.visibility = View.GONE
+                nx?.text = "التالي ▸"
+            }
+            2 -> {
+                title?.text = "الخطوة 2 من 3 — زر الويزرد"
+                text?.text = "اسحب الدايرة الزرقاء (2) وحطها بالظبط فوق زر تبديل السلاح للويزرد."
+                pv?.visibility = View.VISIBLE
+                nx?.text = "التالي ▸"
+            }
+            3 -> {
+                title?.text = "الخطوة 3 من 3 — شريط الدم"
+                text?.text = "حط الشريط الأحمر فوق شريط الدم بتاعك بالظبط. " +
+                    "اسحبه لتحريكه، ومن النقطة البيضاء في طرفه اسحب لتكبيره أو تصغيره. الدم لازم يكون كامل وقت الاختبار."
+                pv?.visibility = View.VISIBLE
+                nx?.text = "اختبار ✓"
+            }
+            4 -> {
+                Prefs.setSetupDone(this, true)
+                exitSetup()
+                toast("تم الإعداد ✓ اضغط ▶ ابدأ")
+            }
+        }
+    }
+
+    private fun onPrev() {
+        when (setupStep) {
+            2 -> enterSetup(1)
+            3 -> enterSetup(2)
+            4 -> enterSetup(3)
+        }
+    }
+
+    private fun updateSetupUi(count: Int) {
+        val box = setupBox ?: return
+        box.visibility = View.VISIBLE
+        val title = stepTitle
+        val text = stepText
+        val pv = prevBtn
+        val nx = nextBtn
+        when (setupStep) {
+            1 -> {
+                title?.text = "الخطوة 1 من 3 — زر الكليرك"
+                text?.text = "اسحب الدايرة الحمراء (1) وحطها بالظبط فوق زر تبديل السلاح للكليرك."
+                pv?.visibility = View.GONE
+                nx?.text = "التالي ▸"
+            }
+            2 -> {
+                title?.text = "الخطوة 2 من 3 — زر الويزرد"
+                text?.text = "اسحب الدايرة الزرقاء (2) وحطها بالظبط فوق زر تبديل السلاح للويزرد."
+                pv?.visibility = View.VISIBLE
+                nx?.text = "التالي ▸"
+            }
+            3 -> {
                 title?.text = "الخطوة 3 من 3 — أيقونات البافات"
                 text?.text = "ظبط الشريط الأحمر على صف أيقونات بافات الكليرك، والبافات كلها شغّالة. " +
                     "اسحبه لتحريكه، وكبّره أو صغّره من النقطة البيضاء في الركن لحد ما كل خانة بين الخطوط " +
@@ -595,9 +682,8 @@ class SwapService : AccessibilityService() {
             }
             4 -> {
                 title?.text = "النتيجة"
-                text?.text = "اتعرّفت على $count أيقونة ✓\n" +
-                    "لو العدد غلط ارجع وظبط الإطار. لما تضغط ابدأ البوت بيتعلّم الأيقونات من جديد " +
-                    "(فخلّي كل البافات شغّالة وقتها)."
+                text?.text = "قريت الدم: $count% ✓\n" +
+                    "لو الرقم قريب من نسبة دمك الحقيقية يبقى تمام. لو بعيد، ظبط مكان الشريط ورجّع الاختبار."
                 pv?.visibility = View.VISIBLE
                 nx?.text = "تم ✓"
             }
@@ -610,13 +696,13 @@ class SwapService : AccessibilityService() {
     private fun testLearn() {
         savePositions()
         val box = Prefs.getBox(this)
-        if (box == null || box.w < dp(30) || box.h < dp(16)) {
-            stepText?.text = "الإطار صغير أوي. كبّره من النقطة البيضاء."
+        if (box == null || box.w < dp(30) || box.h < dp(6)) {
+            stepText?.text = "الشريط صغير أوي. كبّره من النقطة البيضاء."
             return
         }
         val pts = listOfNotNull(Prefs.getPt(this, "cle"), Prefs.getPt(this, "wiz"))
         if (panelHits(box, pts)) {
-            toast("الشريط فوق الإطار أو الدواير، اسحبه لمكان بعيد")
+            toast("اللوحة فوق شريط الدم أو الدواير، اسحبها لمكان بعيد")
             return
         }
         hideMarkers()
@@ -634,8 +720,8 @@ class SwapService : AccessibilityService() {
                             "ما قدرتش أقرا الشاشة. تأكد إن الإطار جوه الشاشة وحاول تاني."
                         setStatus("فشل الاختبار")
                     } else {
-                        val n = thumbs(px, box.w, box.h).size
-                        Diag.log("اختبار الإعداد: $n أيقونة (${box.w}×${box.h})")
+                        val n = hpPercent(px, box.w, box.h)
+                        Diag.log("اختبار الإعداد: دم $n% (${box.w}×${box.h})")
                         setupStep = 4
                         updateSetupUi(n)
                         setStatus("تمام ✓")
@@ -696,7 +782,7 @@ class SwapService : AccessibilityService() {
         }
         ensurePanel()
         if (panelHits(if (Prefs.isTimer(this)) null else box, listOf(cle, wiz))) {
-            setStatus("حرّك الشريط بعيد عن الأيقونات")
+            setStatus("حرّك اللوحة بعيد عن شريط الدم")
             toast("الشريط العايم فوق الأيقونات أو أزرار السلاح، اسحبه بعيد")
             return
         }
@@ -773,19 +859,9 @@ class SwapService : AccessibilityService() {
     }
 
     private fun autoLoop(gen: Int, cfg: Cfg, cle: Prefs.Pt, wiz: Prefs.Pt, box: Prefs.Box) {
-        setStatus("بتعلّم الأيقونات…")
+        setStatus("بيراقب الدم…")
         sleepRun(gen, 500)
-        val first = grabRegion(box)
-        if (first == null) {
-            stopWith(
-                if (lastShotError == 6) "اللعبة بتمنع لقطات الشاشة. غيّر الوضع للمؤقت من الإعدادات"
-                else "ما قدرتش أقرا الشاشة، راجع الإطار وحاول تاني"
-            )
-            return
-        }
-        val refs = thumbs(first, box.w, box.h)
-        Diag.log("بدأت المراقبة: ${refs.size} أيقونة")
-        var bad = 0
+        var low = 0
         var cycles = 0
         var failedCycles = 0
         var readFails = 0
@@ -804,19 +880,16 @@ class SwapService : AccessibilityService() {
                 continue
             }
             readFails = 0
-            val missing = countMissing(refs, thumbs(px, box.w, box.h), cfg.tol)
-            setStatus(
-                if (missing == 0) "بيراقب ${refs.size}/${refs.size} ✓ (تمت $cycles)"
-                else "ناقص $missing أيقونة…"
-            )
-            bad = if (missing > 0) bad + 1 else 0
-            if (bad >= 2) {
-                bad = 0
-                val ok = cycle(gen, cfg, cle, wiz, box, refs)
+            val hp = hpPercent(px, box.w, box.h)
+            setStatus("الدم $hp% (تمت $cycles)")
+            low = if (hp < cfg.hpLow) low + 1 else 0
+            if (low >= 2) {
+                low = 0
+                val ok = healCycle(gen, cfg, cle, wiz, box)
                 cycles++
                 failedCycles = if (ok) 0 else failedCycles + 1
                 if (failedCycles >= 3) {
-                    stopWith("الأيقونات ما رجعتش 3 مرات ورا بعض، وقفت. تأكد إن الصيد التلقائي شغّال")
+                    stopWith("الدم ما اتعالجش 3 مرات ورا بعض، وقفت. تأكد من مكان الشريط ومن الكليرك")
                     return
                 }
                 sleepRun(gen, 1000)
@@ -825,30 +898,29 @@ class SwapService : AccessibilityService() {
         }
     }
 
-    private fun cycle(gen: Int, cfg: Cfg, cle: Prefs.Pt, wiz: Prefs.Pt, box: Prefs.Box, refs: List<FloatArray>): Boolean {
-        Diag.log("أيقونة اختفت → كليرك")
-        setStatus("بدّلت للكليرك…")
+    private fun healCycle(gen: Int, cfg: Cfg, cle: Prefs.Pt, wiz: Prefs.Pt, box: Prefs.Box): Boolean {
+        Diag.log("الدم قل → كليرك")
+        setStatus("الدم قل — بدّلت للكليرك…")
         tap(cle)
         sleepRun(gen, cfg.switchMs)
-        setStatus("بستنى الأيقونات ترجع…")
-        val ok = waitIcons(gen, cfg, box, refs)
-        setStatus(if (ok) "رجّعت للويزرد…" else "الأيقونات ما رجعتش — برجّع للويزرد")
+        val ok = waitHp(gen, cfg, box)
+        setStatus(if (ok) "الدم رجع — رجّعت للويزرد…" else "الدم ما رجعش — برجّع للويزرد")
         tap(wiz)
         sleepRun(gen, cfg.switchMs)
-        Diag.log(if (ok) "رجعت الأيقونات → ويزرد" else "انتهت المهلة والأيقونات ما رجعتش → ويزرد")
+        Diag.log(if (ok) "الدم رجع → ويزرد" else "انتهت المهلة والدم ما رجعش → ويزرد")
         return ok
     }
 
-    private fun waitIcons(gen: Int, cfg: Cfg, box: Prefs.Box, refs: List<FloatArray>): Boolean {
+    private fun waitHp(gen: Int, cfg: Cfg, box: Prefs.Box): Boolean {
         val t0 = System.currentTimeMillis()
         var good = 0
         sleepRun(gen, 1200)
         while (alive(gen) && System.currentTimeMillis() - t0 < cfg.verifyMs) {
             val px = grabRegion(box)
             if (px != null) {
-                val miss = countMissing(refs, thumbs(px, box.w, box.h), cfg.tol)
-                setStatus(if (miss == 0) "الأيقونات رجعت ✓" else "بستنى ($miss ناقصة)…")
-                if (miss == 0) {
+                val hp = hpPercent(px, box.w, box.h)
+                setStatus("بيعالج… الدم $hp%")
+                if (hp >= cfg.hpBack) {
                     good++
                     if (good >= 2) return true
                 } else {
@@ -858,6 +930,24 @@ class SwapService : AccessibilityService() {
             sleepRun(gen, cfg.scanMs)
         }
         return false
+    }
+
+    /** نسبة الدم 0..100: كام عمود في الشريط لونه أحمر (دم موجود). */
+    private fun hpPercent(px: IntArray, w: Int, h: Int): Int {
+        if (w <= 0 || h <= 0) return 0
+        var filled = 0
+        for (x in 0 until w) {
+            var red = 0
+            for (y in 0 until h) {
+                val p = px[y * w + x]
+                val r = Color.red(p)
+                val g = Color.green(p)
+                val b = Color.blue(p)
+                if (r > 110 && r > g * 1.5f && r > b * 1.5f) red++
+            }
+            if (red * 2 >= h) filled++
+        }
+        return filled * 100 / w
     }
 
     // ================================================================ مقارنة الأيقونات

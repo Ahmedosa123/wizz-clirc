@@ -142,7 +142,7 @@ class MainActivity : Activity() {
         val gp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         gp.topMargin = dp(10)
         run.addView(go, gp)
-        val redo = Ui.btn(this, "إعادة الإعداد (الدواير والإطار)", Ui.GRAY, 13f) { launch(true) }
+        val redo = Ui.btn(this, "إعادة الإعداد (الدواير وشريط الدم)", Ui.GRAY, 13f) { launch(true) }
         val rp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         rp.topMargin = dp(8)
         run.addView(redo, rp)
@@ -151,7 +151,7 @@ class MainActivity : Activity() {
                 this,
                 "١) خلّي الصيد التلقائي شغّال في اللعبة.\n" +
                     "٢) أول مرة: اتبع خطوات الإعداد على الشاشة (3 خطوات).\n" +
-                    "٣) والبافات كلها شغّالة اضغط ▶ ابدأ من الشريط العايم.",
+                    "٣) والدم كامل اضغط ▶ ابدأ من الشريط العايم.",
                 12f, Ui.SUB
             ).also { it.setPadding(0, dp(10), 0, 0) }
         )
@@ -172,14 +172,14 @@ class MainActivity : Activity() {
         val chips = LinearLayout(this)
         chips.orientation = LinearLayout.HORIZONTAL
         chips.setPadding(0, dp(10), 0, dp(4))
-        modeAuto = Ui.btn(this, "تلقائي (يراقب الأيقونات)", Ui.BLUE, 12f) { setMode(false) }
+        modeAuto = Ui.btn(this, "تلقائي (يراقب الدم)", Ui.BLUE, 12f) { setMode(false) }
         modeTimer = Ui.btn(this, "مؤقت (كل فترة)", Ui.GRAY, 12f) { setMode(true) }
         chips.addView(modeAuto)
         val mp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         mp.rightMargin = dp(8)
         chips.addView(modeTimer, mp)
         advBox.addView(chips)
-        for (n in listOf(Prefs.TOL, Prefs.SWITCH, Prefs.VERIFY, Prefs.PERIOD, Prefs.HOLD)) advBox.addView(stepper(n))
+        for (n in listOf(Prefs.HPLOW, Prefs.HPBACK, Prefs.SWITCH, Prefs.VERIFY, Prefs.PERIOD, Prefs.HOLD)) advBox.addView(stepper(n))
         set.addView(advBox)
         root.addView(set)
 

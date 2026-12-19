@@ -30,6 +30,14 @@ object Prefs {
         "verify", 10f, 3f, 30f, 1f, "أقصى انتظار لرجوع الأيقونات", "ث",
         "بعد التبديل للكليرك، البوت يستنى الصيد التلقائي يرجّع الأيقونات."
     )
+    val HPLOW = Num(
+        "hplow", 50f, 10f, 90f, 5f, "حوّل للكليرك لما الدم يقل عن", "%",
+        "لما نسبة الدم تنزل تحت الرقم ده البوت يقلب على الكليرك."
+    )
+    val HPBACK = Num(
+        "hpback", 90f, 50f, 100f, 5f, "ارجع للويزرد لما الدم يوصل", "%",
+        "بعد ما الكليرك يعالج، لما الدم يوصل للرقم ده يرجع للويزرد."
+    )
     val PERIOD = Num("period", 60f, 10f, 300f, 10f, "كل كام ثانية (وضع المؤقت)", "ث", "")
     val HOLD = Num("hold", 5f, 1f, 30f, 1f, "مدة البقاء على الكليرك (وضع المؤقت)", "ث", "")
 
@@ -84,10 +92,10 @@ object Prefs {
     /** مرة واحدة بعد التحديث: نمسح أماكن العناصر القديمة عشان تظهر في نص الشاشة. */
     fun migrateLayout(c: Context) {
         val s = sp(c)
-        if (s.getBoolean("layoutV3", false)) return
+        if (s.getBoolean("layoutV4", false)) return
         s.edit().remove("barX").remove("barY").remove("cleX").remove("cleY")
             .remove("wizX").remove("wizY").remove("boxX").remove("boxY")
             .remove("boxW").remove("boxH").putBoolean("setupDone", false)
-            .putBoolean("layoutV3", true).apply()
+            .putBoolean("layoutV4", true).apply()
     }
 }
