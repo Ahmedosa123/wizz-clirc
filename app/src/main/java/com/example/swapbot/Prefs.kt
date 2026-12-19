@@ -89,13 +89,10 @@ object Prefs {
 
     fun setBarPos(c: Context, p: Pt) = setPt(c, "bar", p)
 
-    /** مرة واحدة بعد التحديث: نمسح أماكن العناصر القديمة عشان تظهر في نص الشاشة. */
+    /** مرة واحدة بعد التحديث: القيم الافتراضية الجديدة للشيلد (180 ث) والكليرك (10 ث). */
     fun migrateLayout(c: Context) {
         val s = sp(c)
-        if (s.getBoolean("layoutV5", false)) return
-        s.edit().remove("barX").remove("barY").remove("cleX").remove("cleY")
-            .remove("wizX").remove("wizY").remove("boxX").remove("boxY")
-            .remove("boxW").remove("boxH").putBoolean("setupDone", false)
-            .remove("period").remove("hold").putBoolean("layoutV5", true).apply()
+        if (s.getBoolean("layoutV6", false)) return
+        s.edit().remove("period").remove("hold").putBoolean("layoutV6", true).apply()
     }
 }
