@@ -395,6 +395,26 @@ class SwapService : AccessibilityService() {
         }
     }
 
+    /** إعادة الاتصال: يوقف التشغيل ويعيد بناء اللوحة والنوافذ من الصفر من غير ما يمس الإعدادات. */
+    fun reconnect() {
+        main.post {
+            try {
+                Diag.log("🔄 إعادة اتصال")
+                running = false
+                runGen++
+                hideOverlayNow()
+                wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                if (!KeepAliveService.running) KeepAliveService.start(this)
+                ensurePanel()
+                if (!Prefs.isSetupDone(this)) enterSetup(1)
+                toast("تمت إعادة الاتصال ✓")
+            } catch (t: Throwable) {
+                Diag.err("reconnect", t)
+                toast("فشلت إعادة الاتصال. اقفل الخدمة وافتحها من إعدادات الوصول")
+            }
+        }
+    }
+
     fun hideOverlay() {
         main.post {
             running = false

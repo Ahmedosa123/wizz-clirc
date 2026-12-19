@@ -142,6 +142,10 @@ class MainActivity : Activity() {
         val gp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         gp.topMargin = dp(10)
         run.addView(go, gp)
+        val rc = Ui.btn(this, "🔄  إعادة الاتصال", Ui.BLUE, 15f) { reconnect() }
+        val rcp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        rcp.topMargin = dp(8)
+        run.addView(rc, rcp)
         val redo = Ui.btn(this, "إعادة الإعداد (الدواير وشريط الدم)", Ui.GRAY, 13f) { launch(true) }
         val rp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         rp.topMargin = dp(8)
@@ -325,6 +329,20 @@ class MainActivity : Activity() {
         } else {
             toast("مش لاقي اللعبة، افتحها بإيدك. الشريط ظاهر فوقها.")
             moveTaskToBack(true)
+        }
+    }
+
+    /** إعادة الاتصال: يصلّح الحماية واللوحة، ولو خدمة الوصول وقعت يودّيك تقفلها وتفتحها. */
+    private fun reconnect() {
+        if (!KeepAliveService.running) KeepAliveService.start(this)
+        val s = SwapService.instance
+        if (s != null) {
+            s.reconnect()
+            toast("تمت إعادة الاتصال ✓")
+            refresh()
+        } else {
+            toast("خدمة الوصول واقعة: اقفل Swap Bot وشغّله تاني")
+            safeStart(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
     }
 

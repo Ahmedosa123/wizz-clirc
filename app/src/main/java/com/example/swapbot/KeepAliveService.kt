@@ -77,6 +77,11 @@ class KeepAliveService : Service() {
             Intent(this, ControlReceiver::class.java).setAction(ControlReceiver.ACTION_TOGGLE),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val recon = PendingIntent.getBroadcast(
+            this, 3,
+            Intent(this, ControlReceiver::class.java).setAction(ControlReceiver.ACTION_RECONNECT),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         val stop = PendingIntent.getBroadcast(
             this, 2,
             Intent(this, ControlReceiver::class.java).setAction(ControlReceiver.ACTION_STOP_GUARD),
@@ -90,6 +95,7 @@ class KeepAliveService : Service() {
             .setContentIntent(open)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(icon, "ابدأ / وقف", toggle).build())
+            .addAction(Notification.Action.Builder(icon, "إعادة الاتصال", recon).build())
             .addAction(Notification.Action.Builder(icon, "إغلاق الحماية", stop).build())
             .build()
     }
