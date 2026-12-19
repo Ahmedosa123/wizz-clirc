@@ -32,6 +32,43 @@ def make_code(secret, dev, days):
     return dh + "-" + sig, exp
 
 
+def fix_clipboard_keys(root):
+    """Ctrl+C/V/X/A بيشتغلوا حتى لو الكيبورد عربي، + قائمة كليك يمين."""
+    acts = {86: "<<Paste>>", 67: "<<Copy>>", 88: "<<Cut>>"}
+
+    def on_key(e):
+        if e.state & 0x4 and e.keycode in acts:
+            e.widget.event_generate(acts[e.keycode])
+            return "break"
+        if e.state & 0x4 and e.keycode == 65:
+            try:
+                e.widget.select_range(0, "end")
+            except Exception:
+                e.widget.tag_add("sel", "1.0", "end")
+            return "break"
+
+    menu = tk.Menu(root, tearoff=0)
+
+    def popup(e):
+        menu.delete(0, "end")
+        for lbl, ev in (("لصق", "<<Paste>>"), ("نسخ", "<<Copy>>"), ("قص", "<<Cut>>")):
+            menu.add_command(label=lbl, command=lambda ev=ev, w=e.widget: w.event_generate(ev))
+        menu.tk_popup(e.x_root, e.y_root)
+
+    for cls in ("Entry", "Spinbox", "Text"):
+        root.bind_class(cls, "<Control-KeyPress>", on_key, add="+")
+        root.bind_class(cls, "<Button-3>", popup, add="+")
+
+
+def paste_into(widget):
+    try:
+        t = widget.clipboard_get().strip()
+    except Exception:
+        t = ""
+    widget.delete(0, "end")
+    widget.insert(0, t)
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -48,6 +85,7 @@ class App(tk.Tk):
         st.configure("Treeview.Heading", background="#232733", foreground=FG)
         st.map("Treeview", background=[("selected", BLUE)])
         self.days = tk.IntVar(value=30)
+        fix_clipboard_keys(self)
         self.build()
         self.load_history()
         if not load_key():
@@ -76,6 +114,7 @@ class App(tk.Tk):
         self.dev = tk.Entry(inner, font=("Consolas", 16), bg="#232733", fg=FG, insertbackground=FG, relief="flat", width=14)
         self.dev.grid(row=1, column=0, sticky="w", ipady=6, pady=(2, 10))
         self.dev.bind("<KeyRelease>", self.fix_dev)
+        self.btn(inner, "📋 لصق", "#2A2F3A", lambda: (paste_into(self.dev), self.fix_dev())).grid(row=1, column=2, sticky="w", padx=(10, 0), pady=(2, 10))
 
         self.lbl(inner, "اسم العميل (اختياري)", 10, False, SUB).grid(row=0, column=1, sticky="w", padx=(18, 0))
         self.name = tk.Entry(inner, font=("Segoe UI", 12), bg="#232733", fg=FG, insertbackground=FG, relief="flat", width=24)
@@ -127,13 +166,15 @@ class App(tk.Tk):
         w = tk.Toplevel(self)
         w.title("المفتاح السري")
         w.configure(bg=CARD)
-        w.geometry("520x210")
+        w.geometry("540x260")
         w.transient(self)
         w.grab_set()
         self.lbl(w, "الصق المفتاح السري (نفس قيمة SWAPBOT_LICENSE_SECRET في GitHub)", 10, False, SUB).pack(padx=16, pady=(16, 6))
         e = tk.Entry(w, font=("Consolas", 12), bg="#232733", fg=FG, insertbackground=FG, relief="flat", show="•", width=52)
         e.pack(padx=16, ipady=6)
         e.insert(0, load_key())
+        e.focus_set()
+        self.btn(w, "📋 لصق من الحافظة", BLUE, lambda: paste_into(e)).pack(pady=(6, 0))
         show = tk.BooleanVar()
         tk.Checkbutton(w, text="إظهار", variable=show, bg=CARD, fg=FG, selectcolor="#232733", activebackground=CARD,
                        command=lambda: e.config(show="" if show.get() else "•")).pack(anchor="w", padx=16, pady=4)
