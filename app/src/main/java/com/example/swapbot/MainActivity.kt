@@ -124,9 +124,9 @@ class MainActivity : Activity() {
         codeIn.setHintTextColor(Ui.SUB)
         codeIn.textDirection = View.TEXT_DIRECTION_LTR
         codeIn.isSingleLine = true
-        val cp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        cp.topMargin = dp(8)
-        lic.addView(codeIn, cp)
+        val codeLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        codeLp.topMargin = dp(8)
+        lic.addView(codeIn, codeLp)
         val act = Ui.btn(this, "تفعيل الكود", Ui.GREEN, 14f) {
             val r = License.activate(this, codeIn.text.toString())
             toast(if (r == "OK") "تم التفعيل ✓" else r)
