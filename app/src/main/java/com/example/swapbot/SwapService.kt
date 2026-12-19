@@ -109,6 +109,7 @@ class SwapService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        Prefs.migrateLayout(this)
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         Diag.log("خدمة الوصول اشتغلت")
     }
@@ -159,8 +160,11 @@ class SwapService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.START
-        lp.x = px
-        lp.y = py
+        val dm = resources.displayMetrics
+        val maxX = if (w > 0) dm.widthPixels - w else dm.widthPixels - dp(120)
+        val maxY = if (h > 0) dm.heightPixels - h else dm.heightPixels - dp(120)
+        lp.x = px.coerceIn(0, maxX.coerceAtLeast(0))
+        lp.y = py.coerceIn(0, maxY.coerceAtLeast(0))
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         return lp
     }
@@ -229,8 +233,8 @@ class SwapService : AccessibilityService() {
             view.background = Ui.oval(this@SwapService, color)
             val saved = Prefs.getPt(this@SwapService, key)
             val dm = resources.displayMetrics
-            val cx = saved?.x ?: (dm.widthPixels * (if (key == "cle") 0.78f else 0.88f)).toInt()
-            val cy = saved?.y ?: (dm.heightPixels * 0.55f).toInt()
+            val cx = saved?.x ?: (dm.widthPixels * (if (key == "cle") 0.40f else 0.60f)).toInt()
+            val cy = saved?.y ?: (dm.heightPixels * 0.42f).toInt()
             lp = newLp(size, size, cx - size / 2, cy - size / 2)
             makeDraggable(view, view, lp)
         }
@@ -331,7 +335,10 @@ class SwapService : AccessibilityService() {
         if (m2 == null) m2 = Marker("2", 0xDD3B82F6.toInt(), "wiz")
         if (frame == null) {
             val saved = Prefs.getBox(this)
-            val lp = newLp(saved?.w ?: dp(200), saved?.h ?: dp(40), saved?.x ?: dp(60), saved?.y ?: dp(60))
+            val dm = resources.displayMetrics
+            val fw = saved?.w ?: (dm.widthPixels * 0.8f).toInt()
+            val fh = saved?.h ?: dp(48)
+            val lp = newLp(fw, fh, saved?.x ?: ((dm.widthPixels - fw) / 2), saved?.y ?: (dm.heightPixels * 0.30f).toInt())
             val fv = FrameView(this)
             attachFrameTouch(fv, lp)
             frame = fv
@@ -475,12 +482,22 @@ class SwapService : AccessibilityService() {
         val lp = newLp(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            pos?.x ?: dp(16),
-            pos?.y ?: (resources.displayMetrics.heightPixels * 0.6f).toInt()
+            pos?.x ?: dp(40),
+            pos?.y ?: (resources.displayMetrics.heightPixels * 0.50f).toInt()
         )
         makeDraggable(handle, root, lp) { Prefs.setBarPos(this, Prefs.Pt(lp.x, lp.y)) }
 
         if (winAdd(root, lp)) {
+            if (pos == null) {
+                // أول مرة: نوسّط اللوحة أفقياً بعد ما نعرف عرضها الحقيقي
+                root.post {
+                    try {
+                        val dm = resources.displayMetrics
+                        lp.x = ((dm.widthPixels - root.width) / 2).coerceAtLeast(0)
+                        wm?.updateViewLayout(root, lp)
+                    } catch (_: Throwable) {}
+                }
+            }
             panel = root
             statusTv = st
             toggleBtn = tg

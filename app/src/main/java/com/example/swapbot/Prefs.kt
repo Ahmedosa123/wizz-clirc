@@ -80,4 +80,14 @@ object Prefs {
     fun getBarPos(c: Context): Pt? = getPt(c, "bar")
 
     fun setBarPos(c: Context, p: Pt) = setPt(c, "bar", p)
+
+    /** مرة واحدة بعد التحديث: نمسح أماكن العناصر القديمة عشان تظهر في نص الشاشة. */
+    fun migrateLayout(c: Context) {
+        val s = sp(c)
+        if (s.getBoolean("layoutV3", false)) return
+        s.edit().remove("barX").remove("barY").remove("cleX").remove("cleY")
+            .remove("wizX").remove("wizY").remove("boxX").remove("boxY")
+            .remove("boxW").remove("boxH").putBoolean("setupDone", false)
+            .putBoolean("layoutV3", true).apply()
+    }
 }
