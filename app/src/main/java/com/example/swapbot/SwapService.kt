@@ -36,7 +36,7 @@ import kotlin.math.abs
  * يستنى الأيقونات ترجع، وبعدين يرجّع للويزرد.
  *
  * الواجهة: شريط عايم صغير (ابدأ/وقف) + معالج إعداد من 3 خطوات:
- *   دايرة 1 = زر الكليرك، دايرة 2 = زر الويزرد، إطار أخضر = صف أيقونات البافات.
+ *   دايرة 1 = زر الكليرك، دايرة 2 = زر الويزرد، شريط أحمر = صف أيقونات البافات.
  */
 class SwapService : AccessibilityService() {
 
@@ -260,15 +260,15 @@ class SwapService : AccessibilityService() {
         }
     }
 
-    /** الإطار الأخضر: بيتقسّم لخانات مربعة (ضلعها = ارتفاع الإطار)، كل خانة = أيقونة. */
+    /** الشريط الأحمر: بيتقسّم لخانات مربعة (ضلعها = ارتفاع الإطار)، كل خانة = أيقونة. */
     private inner class FrameView(ctx: Context) : View(ctx) {
         private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF2EA043.toInt()
+            color = 0xFFE5484D.toInt()
             style = Paint.Style.STROKE
             strokeWidth = dp(2).toFloat()
         }
         private val grid = Paint().apply {
-            color = 0xCC2EA043.toInt()
+            color = 0xCCE5484D.toInt()
             strokeWidth = dp(1).toFloat()
         }
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -587,7 +587,7 @@ class SwapService : AccessibilityService() {
             }
             3 -> {
                 title?.text = "الخطوة 3 من 3 — أيقونات البافات"
-                text?.text = "ظبط الإطار الأخضر على صف أيقونات بافات الكليرك، والبافات كلها شغّالة. " +
+                text?.text = "ظبط الشريط الأحمر على صف أيقونات بافات الكليرك، والبافات كلها شغّالة. " +
                     "اسحبه لتحريكه، وكبّره أو صغّره من النقطة البيضاء في الركن لحد ما كل خانة بين الخطوط " +
                     "تبقى أيقونة واحدة. ولا تخلّي الشريط ده فوق الأيقونات."
                 pv?.visibility = View.VISIBLE
