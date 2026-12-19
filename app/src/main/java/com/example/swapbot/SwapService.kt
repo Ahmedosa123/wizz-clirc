@@ -55,6 +55,7 @@ class SwapService : AccessibilityService() {
         val verifyMs = (Prefs.get(c, Prefs.VERIFY) * 1000).toLong()
         val periodMs = (Prefs.get(c, Prefs.PERIOD) * 1000).toLong()
         val holdMs = (Prefs.get(c, Prefs.HOLD) * 1000).toLong()
+        val recMs = (Prefs.get(c, Prefs.RECOV) * 1000).toLong()
         val scanMs = 600L
     }
 
@@ -76,6 +77,7 @@ class SwapService : AccessibilityService() {
     // ---- علامات الإعداد
     private var m1: Marker? = null
     private var m2: Marker? = null
+    private var m3: Marker? = null
     private var frame: FrameView? = null
     private var frameLp: WindowManager.LayoutParams? = null
     private var frameShown = false
@@ -245,8 +247,8 @@ class SwapService : AccessibilityService() {
             view.background = Ui.oval(this@SwapService, color)
             val saved = Prefs.getPt(this@SwapService, key)
             val dm = resources.displayMetrics
-            val cx = saved?.x ?: (dm.widthPixels * (if (key == "cle") 0.40f else 0.60f)).toInt()
-            val cy = saved?.y ?: (dm.heightPixels * 0.42f).toInt()
+            val cx = saved?.x ?: (dm.widthPixels * (when (key) { "cle" -> 0.35f; "wiz" -> 0.65f; else -> 0.50f })).toInt()
+            val cy = saved?.y ?: (dm.heightPixels * (if (key == "rec") 0.37f else 0.42f)).toInt()
             lp = newLp(size, size, cx - size / 2, cy - size / 2)
             makeDraggable(view, view, lp)
         }
@@ -334,6 +336,7 @@ class SwapService : AccessibilityService() {
     private fun ensureMarkers() {
         if (m1 == null) m1 = Marker("1", 0xDDE5484D.toInt(), "cle")
         if (m2 == null) m2 = Marker("2", 0xDD3B82F6.toInt(), "wiz")
+        if (m3 == null) m3 = Marker("3", 0xDD22C55E.toInt(), "rec")
         if (frame == null) {
             val saved = Prefs.getBox(this)
             val dm = resources.displayMetrics
@@ -350,6 +353,7 @@ class SwapService : AccessibilityService() {
     private fun showMarkers() {
         m1?.show()
         m2?.show()
+        m3?.show()
         val f = frame
         val lp = frameLp
         if (f != null && lp != null && !frameShown) frameShown = winAdd(f, lp)
@@ -358,6 +362,7 @@ class SwapService : AccessibilityService() {
     private fun hideMarkers() {
         m1?.hide()
         m2?.hide()
+        m3?.hide()
         val f = frame
         if (f != null && frameShown) {
             winRemove(f)
@@ -379,6 +384,7 @@ class SwapService : AccessibilityService() {
     private fun savePositions() {
         m1?.let { Prefs.setPt(this, "cle", it.center()) }
         m2?.let { Prefs.setPt(this, "wiz", it.center()) }
+        m3?.let { Prefs.setPt(this, "rec", it.center()) }
         frameBox()?.let { Prefs.setBox(this, it) }
     }
 
@@ -458,6 +464,7 @@ class SwapService : AccessibilityService() {
         setupStep = 0
         m1 = null
         m2 = null
+        m3 = null
         frame = null
         frameLp = null
         frameShown = false
@@ -642,18 +649,25 @@ class SwapService : AccessibilityService() {
                 nx?.text = "التالي ▸"
             }
             3 -> {
-                title?.text = "الخطوة 3 من 3 — شريط الدم"
-                text?.text = "حط الشريط الأحمر فوق شريط الدم بتاعك بالظبط (الجزء اللي بيفضى لما الدم يقل). " +
+                title?.text = "الخطوة 3 من 3 — Recovery وشريط الدم"
+                text?.text = "حط الدايرة الخضرا (3) فوق زر مهارة Recovery، " +
+                    "وحط الشريط الأحمر فوق شريط الدم بتاعك بالظبط. " +
                     "اسحبه لتحريكه، ومن النقطة البيضاء في طرفه اسحب لتكبيره أو تصغيره. الدم لازم يكون كامل وقت الاختبار."
                 pv?.visibility = View.VISIBLE
                 nx?.text = "اختبار ✓"
             }
             4 -> {
-                Prefs.setSetupDone(this, true)
-                exitSetup()
-                toast("تم الإعداد ✓ اضغط ▶ ابدأ")
+                title?.text = "النتيجة"
+                text?.text = "قريت الدم: $count% ✓\n" +
+                    "لو الرقم قريب من نسبة دمك الحقيقية يبقى تمام. لو بعيد، ظبط مكان الشريط ورجّع الاختبار."
+                pv?.visibility = View.VISIBLE
+                nx?.text = "تم ✓"
             }
         }
+        m1?.view?.alpha = if (setupStep == 1) 1f else 0.45f
+        m2?.view?.alpha = if (setupStep == 2) 1f else 0.45f
+        m3?.view?.alpha = if (setupStep == 3) 1f else 0.45f
+        frame?.alpha = if (setupStep == 3) 1f else 0.45f
     }
 
     private fun testLearn() {
@@ -663,7 +677,7 @@ class SwapService : AccessibilityService() {
             stepText?.text = "الشريط صغير أوي. كبّره من النقطة البيضاء."
             return
         }
-        val pts = listOfNotNull(Prefs.getPt(this, "cle"), Prefs.getPt(this, "wiz"))
+        val pts = listOfNotNull(Prefs.getPt(this, "cle"), Prefs.getPt(this, "wiz"), Prefs.getPt(this, "rec"))
         if (panelHits(box, pts)) {
             toast("اللوحة فوق شريط الدم أو الدواير، اسحبها لمكان بعيد")
             return
@@ -744,7 +758,7 @@ class SwapService : AccessibilityService() {
             return
         }
         ensurePanel()
-        if (panelHits(if (Prefs.isTimer(this)) null else box, listOf(cle, wiz))) {
+        if (panelHits(if (Prefs.isTimer(this)) null else box, listOfNotNull(cle, wiz, Prefs.getPt(this, "rec")))) {
             setStatus("حرّك اللوحة بعيد عن شريط الدم")
             toast("الشريط العايم فوق الأيقونات أو أزرار السلاح، اسحبه بعيد")
             return
@@ -826,6 +840,8 @@ class SwapService : AccessibilityService() {
         sleepRun(gen, 500)
         var low = 0
         var nextShield = System.currentTimeMillis() // أول دورة فوراً: الكليرك يضرب كل البفات
+        val rec = Prefs.getPt(this, "rec")
+        var nextRec = System.currentTimeMillis() + cfg.recMs
         var cycles = 0
         var failedCycles = 0
         var readFails = 0
@@ -850,11 +866,13 @@ class SwapService : AccessibilityService() {
             setStatus("الدم $hp% — الشيلد بعد ${maxOf(0L, leftS)} ث (تمت $cycles)")
             low = if (hp < cfg.hpLow) low + 1 else 0
             val shieldDue = now >= nextShield
-            if (low >= 2 || shieldDue) {
-                val byHp = low >= 2 && !shieldDue
+            val recDue = rec != null && now >= nextRec
+            if (low >= 2 || shieldDue || recDue) {
+                val byHp = low >= 2 && !shieldDue && !recDue
                 low = 0
                 nextShield = System.currentTimeMillis() + cfg.periodMs
-                val ok = healCycle(gen, cfg, cle, wiz, box, byHp)
+                if (recDue) nextRec = System.currentTimeMillis() + cfg.recMs
+                val ok = healCycle(gen, cfg, cle, wiz, box, byHp, if (recDue) rec else null)
                 cycles++
                 failedCycles = if (ok) 0 else failedCycles + 1
                 if (failedCycles >= 3) {
@@ -867,18 +885,27 @@ class SwapService : AccessibilityService() {
         }
     }
 
-    private fun healCycle(gen: Int, cfg: Cfg, cle: Prefs.Pt, wiz: Prefs.Pt, box: Prefs.Box, byHp: Boolean): Boolean {
+    private fun healCycle(gen: Int, cfg: Cfg, cle: Prefs.Pt, wiz: Prefs.Pt, box: Prefs.Box, byHp: Boolean, rec: Prefs.Pt? = null): Boolean {
         Diag.log(if (byHp) "الدم قل → كليرك" else "وقت الشيلد/البفات → كليرك")
         setStatus(if (byHp) "الدم قل — كليرك…" else "وقت البفات — كليرك…")
         tap(cle)
         sleepRun(gen, cfg.switchMs)
         // الكليرك يضرب كل السكيلات والبفات
-        var left = cfg.holdMs
-        while (alive(gen) && left > 0) {
-            setStatus("الكليرك بيضرب… ${left / 1000 + 1} ث")
-            val s = minOf(1000L, left)
-            sleepRun(gen, s)
-            left -= s
+        // Recovery بتضرب بعد الشيلد بـ 5 ثواني (والكليرك يفضل لحد ما نخلص)
+        val recAt = 5000L
+        val totalMs = if (rec != null) maxOf(cfg.holdMs, recAt + 1500L) else cfg.holdMs
+        var elapsed = 0L
+        var recDone = rec == null
+        while (alive(gen) && elapsed < totalMs) {
+            if (!recDone && elapsed >= recAt) {
+                setStatus("Recovery…")
+                Diag.log("Recovery (بعد الشيلد بـ 5 ث)")
+                tap(rec!!)
+                recDone = true
+            }
+            setStatus("الكليرك بيضرب… ${(totalMs - elapsed) / 1000 + 1} ث")
+            sleepRun(gen, 1000L)
+            elapsed += 1000L
         }
         // لو السبب الدم، نستنى الدم يرجع (بحد أقصى مهلة التحقق)
         var ok = true

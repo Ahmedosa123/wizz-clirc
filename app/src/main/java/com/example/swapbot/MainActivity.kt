@@ -183,7 +183,7 @@ class MainActivity : Activity() {
         mp.rightMargin = dp(8)
         chips.addView(modeTimer, mp)
         advBox.addView(chips)
-        for (n in listOf(Prefs.HPLOW, Prefs.HPBACK, Prefs.SWITCH, Prefs.VERIFY, Prefs.PERIOD, Prefs.HOLD)) advBox.addView(stepper(n))
+        for (n in listOf(Prefs.HPLOW, Prefs.HPBACK, Prefs.RECOV, Prefs.SWITCH, Prefs.VERIFY, Prefs.PERIOD, Prefs.HOLD)) advBox.addView(stepper(n))
         set.addView(advBox)
         root.addView(set)
 
