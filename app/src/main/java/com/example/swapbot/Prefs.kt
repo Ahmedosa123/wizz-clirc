@@ -38,8 +38,8 @@ object Prefs {
         "hpback", 90f, 50f, 100f, 5f, "ارجع للويزرد لما الدم يوصل", "%",
         "بعد ما الكليرك يعالج، لما الدم يوصل للرقم ده يرجع للويزرد."
     )
-    val PERIOD = Num("period", 60f, 10f, 300f, 10f, "كل كام ثانية (وضع المؤقت)", "ث", "")
-    val HOLD = Num("hold", 5f, 1f, 30f, 1f, "مدة البقاء على الكليرك (وضع المؤقت)", "ث", "")
+    val PERIOD = Num("period", 180f, 10f, 600f, 10f, "مدة بفة الشيلد (كل كام ثانية يرجع للكليرك)", "ث", "كل المدة دي البوت يقلب للكليرك يضرب البفات.")
+    val HOLD = Num("hold", 10f, 1f, 30f, 1f, "وقت الكليرك لحد ما يضرب كل السكيلات", "ث", "")
 
     data class Pt(val x: Int, val y: Int)
     data class Box(val x: Int, val y: Int, val w: Int, val h: Int)
@@ -92,10 +92,10 @@ object Prefs {
     /** مرة واحدة بعد التحديث: نمسح أماكن العناصر القديمة عشان تظهر في نص الشاشة. */
     fun migrateLayout(c: Context) {
         val s = sp(c)
-        if (s.getBoolean("layoutV4", false)) return
+        if (s.getBoolean("layoutV5", false)) return
         s.edit().remove("barX").remove("barY").remove("cleX").remove("cleY")
             .remove("wizX").remove("wizY").remove("boxX").remove("boxY")
             .remove("boxW").remove("boxH").putBoolean("setupDone", false)
-            .putBoolean("layoutV4", true).apply()
+            .remove("period").remove("hold").putBoolean("layoutV5", true).apply()
     }
 }

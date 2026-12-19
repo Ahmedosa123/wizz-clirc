@@ -770,6 +770,7 @@ class SwapService : AccessibilityService() {
         setStatus("بيراقب الدم…")
         sleepRun(gen, 500)
         var low = 0
+        var nextShield = System.currentTimeMillis() // أول دورة فوراً: الكليرك يضرب كل البفات
         var cycles = 0
         var failedCycles = 0
         var readFails = 0
@@ -789,11 +790,16 @@ class SwapService : AccessibilityService() {
             }
             readFails = 0
             val hp = hpPercent(px, box.w, box.h)
-            setStatus("الدم $hp% (تمت $cycles)")
+            val now = System.currentTimeMillis()
+            val leftS = (nextShield - now) / 1000
+            setStatus("الدم $hp% — الشيلد بعد ${maxOf(0L, leftS)} ث (تمت $cycles)")
             low = if (hp < cfg.hpLow) low + 1 else 0
-            if (low >= 2) {
+            val shieldDue = now >= nextShield
+            if (low >= 2 || shieldDue) {
+                val byHp = low >= 2 && !shieldDue
                 low = 0
-                val ok = healCycle(gen, cfg, cle, wiz, box)
+                nextShield = System.currentTimeMillis() + cfg.periodMs
+                val ok = healCycle(gen, cfg, cle, wiz, box, byHp)
                 cycles++
                 failedCycles = if (ok) 0 else failedCycles + 1
                 if (failedCycles >= 3) {
@@ -806,16 +812,26 @@ class SwapService : AccessibilityService() {
         }
     }
 
-    private fun healCycle(gen: Int, cfg: Cfg, cle: Prefs.Pt, wiz: Prefs.Pt, box: Prefs.Box): Boolean {
-        Diag.log("الدم قل → كليرك")
-        setStatus("الدم قل — بدّلت للكليرك…")
+    private fun healCycle(gen: Int, cfg: Cfg, cle: Prefs.Pt, wiz: Prefs.Pt, box: Prefs.Box, byHp: Boolean): Boolean {
+        Diag.log(if (byHp) "الدم قل → كليرك" else "وقت الشيلد/البفات → كليرك")
+        setStatus(if (byHp) "الدم قل — كليرك…" else "وقت البفات — كليرك…")
         tap(cle)
         sleepRun(gen, cfg.switchMs)
-        val ok = waitHp(gen, cfg, box)
-        setStatus(if (ok) "الدم رجع — رجّعت للويزرد…" else "الدم ما رجعش — برجّع للويزرد")
+        // الكليرك يضرب كل السكيلات والبفات
+        var left = cfg.holdMs
+        while (alive(gen) && left > 0) {
+            setStatus("الكليرك بيضرب… ${left / 1000 + 1} ث")
+            val s = minOf(1000L, left)
+            sleepRun(gen, s)
+            left -= s
+        }
+        // لو السبب الدم، نستنى الدم يرجع (بحد أقصى مهلة التحقق)
+        var ok = true
+        if (byHp) ok = waitHp(gen, cfg, box)
+        setStatus("رجّعت للويزرد…")
         tap(wiz)
         sleepRun(gen, cfg.switchMs)
-        Diag.log(if (ok) "الدم رجع → ويزرد" else "انتهت المهلة والدم ما رجعش → ويزرد")
+        Diag.log(if (ok) "رجعت للويزرد" else "الدم ما رجعش في المهلة → ويزرد")
         return ok
     }
 
