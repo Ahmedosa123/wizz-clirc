@@ -872,7 +872,11 @@ class SwapService : AccessibilityService() {
         var low = 0
         var nextShield = System.currentTimeMillis() // أول دورة فوراً: الكليرك يضرب كل البفات
         val rec = Prefs.getPt(this, "rec")
-        var nextRec = System.currentTimeMillis() + cfg.recMs
+        var nextRec = System.currentTimeMillis() // أول دورة فيها Recovery
+        if (rec == null) {
+            Diag.log("دايرة 3 (Recovery) مش متحددة — اعمل إعادة الإعداد")
+            main.post { toast("دايرة 3 (Recovery) مش متحددة: اضغط ⚙ وحطها فوق زر Recovery") }
+        }
         var cycles = 0
         var readFails = 0
         while (alive(gen)) {
@@ -921,25 +925,23 @@ class SwapService : AccessibilityService() {
         tap(cle)
         sleepRun(gen, cfg.switchMs)
         // الكليرك يضرب كل السكيلات والبفات
-        // Recovery بتضرب بعد الشيلد بـ 5 ثواني (والكليرك يفضل لحد ما نخلص)
-        val recAt = 5000L
-        val totalMs = if (rec != null) maxOf(cfg.holdMs, recAt + 1500L) else cfg.holdMs
-        var elapsed = 0L
-        var recDone = rec == null
-        while (alive(gen) && elapsed < totalMs) {
-            if (!recDone && elapsed >= recAt) {
-                setStatus("Recovery…")
-                Diag.log("Recovery (بعد الشيلد بـ 5 ث)")
-                tap(rec!!)
-                recDone = true
-            }
-            setStatus("الكليرك بيضرب… ${(totalMs - elapsed) / 1000 + 1} ث")
-            sleepRun(gen, 1000L)
-            elapsed += 1000L
+        var left = cfg.holdMs
+        while (alive(gen) && left > 0) {
+            setStatus("الكليرك بيضرب… ${left / 1000 + 1} ث")
+            val sl = minOf(1000L, left)
+            sleepRun(gen, sl)
+            left -= sl
         }
         // لو السبب الدم، نستنى الدم يرجع (بحد أقصى مهلة التحقق)
         var ok = true
         if (byHp) ok = waitHp(gen, cfg, box)
+        // Recovery (زر 3) قبل ما نرجع للويزرد
+        if (rec != null && alive(gen)) {
+            setStatus("Recovery…")
+            val r = tap(rec)
+            Diag.log(if (r) "Recovery ✓ (زر 3)" else "Recovery: الضغطة ما اتبعتتش")
+            sleepRun(gen, 1500L)
+        }
         setStatus("رجّعت للويزرد…")
         tap(wiz)
         sleepRun(gen, cfg.switchMs)
@@ -1051,11 +1053,19 @@ class SwapService : AccessibilityService() {
     }
 
     /** صوت «يلا بينا» أول ما البوت يبدأ. */
+    /** لازم نمسك المشغّل في متغيّر، وإلا النظام بيمسحه ويقطع الصوت في النص. */
+    private var yalla: android.media.MediaPlayer? = null
+
     private fun playYalla() {
         if (!Prefs.sp(this).getBoolean("sound", true)) return
         try {
+            yalla?.let { try { it.release() } catch (_: Throwable) {} }
             val mp = android.media.MediaPlayer.create(this, R.raw.yalla) ?: return
-            mp.setOnCompletionListener { it.release() }
+            yalla = mp
+            mp.setOnCompletionListener {
+                it.release()
+                if (yalla === it) yalla = null
+            }
             mp.start()
         } catch (t: Throwable) {
             Diag.err("sound", t)
