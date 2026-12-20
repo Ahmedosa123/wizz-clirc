@@ -235,7 +235,7 @@ class SwapService : AccessibilityService() {
 
     /** دايرة قابلة للسحب (1 = الكليرك، 2 = الويزرد). مركزها هو نقطة الضغط. */
     private inner class Marker(label: String, color: Int, val key: String) {
-        val size = dp(44)
+        val size = dp(30)
         val view = TextView(this@SwapService)
         val lp: WindowManager.LayoutParams
         var shown = false
@@ -244,7 +244,7 @@ class SwapService : AccessibilityService() {
             view.text = label
             view.gravity = Gravity.CENTER
             view.setTextColor(Color.WHITE)
-            view.textSize = 16f
+            view.textSize = 12f
             view.setTypeface(view.typeface, Typeface.BOLD)
             view.background = Ui.oval(this@SwapService, color)
             val saved = Prefs.getPt(this@SwapService, key)
