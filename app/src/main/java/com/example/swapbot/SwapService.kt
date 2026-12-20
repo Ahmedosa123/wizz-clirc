@@ -1061,6 +1061,9 @@ class SwapService : AccessibilityService() {
     private var lastDisconnectAt = 0L
     private var reconnects = 0
     private var ocr: com.google.mlkit.vision.text.TextRecognizer? = null
+    private var tess: com.googlecode.tesseract.android.TessBaseAPI? = null
+    private var tessFailed = false
+    private var scanCount = 0
 
     /** كلمات زرار إعادة الاتصال (بتتضغط على طول). */
     private val btnWords = listOf(
@@ -1151,6 +1154,8 @@ class SwapService : AccessibilityService() {
         try {
             if (scanOcr(bmp)) return true
             if (scanTemplate(bmp)) return true
+            scanCount++
+            if (scanCount % 2 == 0 && scanArabic(bmp)) return true
         } finally {
             bmp.recycle()
         }
@@ -1292,7 +1297,8 @@ class SwapService : AccessibilityService() {
         // لازم البصمة يكون فيها تفاصيل (مش لون واحد)
         val vals = px.map { gray(it) }
         if (vals.max() - vals.min() < 25) return false
-        Prefs.sp(this).edit().putString("rcTpl", g).apply()
+        val old = (Prefs.sp(this).getString("rcTpls", "") ?: "").split("|").filter { it.isNotBlank() }
+        Prefs.sp(this).edit().putString("rcTpls", (old + g).takeLast(4).joinToString("|")).apply()
         Diag.log("📸 اتعلّمت بصمة زرار إعادة الاتصال عند ($x,$y)")
         return true
     }
@@ -1300,13 +1306,14 @@ class SwapService : AccessibilityService() {
     private fun gray(p: Int) = (Color.red(p) * 30 + Color.green(p) * 59 + Color.blue(p) * 11) / 100
 
     private fun scanTemplate(full: Bitmap): Boolean {
-        val raw = Prefs.sp(this).getString("rcTpl", null) ?: return false
-        val tpl = raw.split(",").mapNotNull { it.toIntOrNull() }.toIntArray()
-        if (tpl.size != TS * TS) return false
+        val tpls = (Prefs.sp(this).getString("rcTpls", "") ?: "").split("|").filter { it.isNotBlank() }
+            .map { r -> r.split(",").mapNotNull { it.toIntOrNull() }.toIntArray() }.filter { it.size == TS * TS }
+        if (tpls.isEmpty()) return false
         val w = full.width / DS; val h = full.height / DS
         val small = Bitmap.createScaledBitmap(full, w, h, true)
         val px = IntArray(w * h); small.getPixels(px, 0, w, 0, 0, w, h); small.recycle()
         val g = IntArray(w * h) { gray(px[it]) }
+        for (tpl in tpls) {
         var best = Int.MAX_VALUE; var bx = 0; var by = 0
         val limit = TS * TS * 18 // متوسط فرق 18 درجة
         var y = 0
@@ -1326,10 +1333,83 @@ class SwapService : AccessibilityService() {
             }
             y += 1
         }
-        if (best >= limit) return false
+        if (best >= limit) continue
         val cx = (bx + TS / 2) * DS; val cy = (by + TS / 2) * DS
         if (tap(Prefs.Pt(cx, cy))) { hitDone("الزرار المتعلَّم", "إعادة الاتصال"); return true }
+        }
         return false
+    }
+
+    // ---- 4) قراءة العربي: «إعادة الاتصال» / «إعادة الربط»
+    private fun tessApi(): com.googlecode.tesseract.android.TessBaseAPI? {
+        tess?.let { return it }
+        if (tessFailed) return null
+        return try {
+            val dir = java.io.File(filesDir, "tess")
+            val f = java.io.File(dir, "tessdata/ara.traineddata")
+            if (!f.exists() || f.length() < 100_000) {
+                f.parentFile?.mkdirs()
+                assets.open("tessdata/ara.traineddata").use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+            }
+            val api = com.googlecode.tesseract.android.TessBaseAPI()
+            if (!api.init(dir.absolutePath, "ara")) { tessFailed = true; Diag.log("قراءة العربي: فشل التحميل"); return null }
+            api.pageSegMode = com.googlecode.tesseract.android.TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
+            tess = api
+            Diag.log("قراءة العربي جاهزة")
+            api
+        } catch (t: Throwable) {
+            tessFailed = true
+            Diag.err("tess init", t)
+            null
+        }
+    }
+
+    private val arWords = listOf("اعادة الاتصال", "اعادة الربط", "الاتصال", "الربط", "اتصال", "ربط")
+
+    private fun scanArabic(full: Bitmap): Boolean {
+        val api = tessApi() ?: return false
+        // نص الشاشة (الرسالة بتظهر في النص)، رمادي، ولو الخلفية غامقة نعكس الألوان
+        val x0 = (full.width * 0.10f).toInt(); val y0 = (full.height * 0.12f).toInt()
+        val cw = (full.width * 0.80f).toInt(); val ch = (full.height * 0.80f).toInt()
+        val sc = minOf(1f, 1100f / cw)
+        val ow = (cw * sc).toInt(); val oh = (ch * sc).toInt()
+        val crop = Bitmap.createBitmap(full, x0, y0, cw, ch)
+        val out = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888)
+        try {
+            val small = Bitmap.createScaledBitmap(crop, ow, oh, true)
+            val px = IntArray(ow * oh); small.getPixels(px, 0, ow, 0, 0, ow, oh); small.recycle()
+            var sum = 0L
+            for (i in px.indices) { val g = gray(px[i]); px[i] = g; sum += g }
+            val dark = sum / px.size < 110
+            for (i in px.indices) { val g = if (dark) 255 - px[i] else px[i]; px[i] = Color.rgb(g, g, g) }
+            out.setPixels(px, 0, ow, 0, 0, ow, oh)
+            api.setImage(out)
+            api.utF8Text
+            val it = api.resultIterator ?: return false
+            val level = com.googlecode.tesseract.android.TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE
+            try {
+                it.begin()
+                do {
+                    val t = it.getUTF8Text(level) ?: continue
+                    val nt = norm(t).replace(" ", "")
+                    if (nt.length > 25) continue
+                    if (arWords.none { nt.contains(norm(it).replace(" ", "")) }) continue
+                    val r = it.getBoundingRect(level)
+                    val x = x0 + (r.centerX() / sc).toInt()
+                    val y = y0 + (r.centerY() / sc).toInt()
+                    if (tap(Prefs.Pt(x, y))) { hitDone("قراءة العربي", t.trim()); return true }
+                } while (it.next(level))
+            } finally {
+                it.delete()
+            }
+            return false
+        } catch (t: Throwable) {
+            Diag.err("tess", t)
+            return false
+        } finally {
+            try { api.clear() } catch (_: Throwable) {}
+            crop.recycle(); out.recycle()
+        }
     }
 
     // ================================================================ بوت التاجر

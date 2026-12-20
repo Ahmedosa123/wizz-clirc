@@ -46,6 +46,8 @@ android {
         }
     }
 
+    androidResources { noCompress += "traineddata" }
+
     lint {
         checkReleaseBuilds = false
         abortOnError = false
@@ -63,4 +65,6 @@ android {
 dependencies {
     // قراءة النص من الشاشة (OCR) — بيشتغل على الموبايل من غير إنترنت
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // قراءة العربي (Tesseract)
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.7.0")
 }

@@ -249,6 +249,10 @@ class MainActivity : Activity() {
             Diag.clear()
             refresh()
         }, cp)
+        dr.addView(Ui.btn(this, "مسح أزرار 🛜 المتعلّمة", Ui.GRAY, 12f) {
+            Prefs.sp(this).edit().remove("rcTpls").remove("rcTpl").apply()
+            toast("اتمسحت")
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         diag.addView(dr)
         root.addView(diag)
 
