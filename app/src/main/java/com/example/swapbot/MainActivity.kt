@@ -180,6 +180,17 @@ class MainActivity : Activity() {
         val gp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         gp.topMargin = dp(10)
         run.addView(go, gp)
+        val snd = Ui.btn(this, "", Ui.GRAY, 13f) {}
+        fun paintSnd() { snd.text = if (Prefs.sp(this).getBoolean("sound", true)) "🔊 صوت «يلا بينا» شغّال" else "🔇 الصوت مقفول" }
+        paintSnd()
+        snd.setOnClickListener {
+            val v = !Prefs.sp(this).getBoolean("sound", true)
+            Prefs.sp(this).edit().putBoolean("sound", v).apply()
+            paintSnd()
+        }
+        val sndp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        sndp.topMargin = dp(8)
+        run.addView(snd, sndp)
         val tr = Ui.btn(this, "🛒  بوت التاجر", Ui.AMBER, 15f) { safeStart(Intent(this, TradeActivity::class.java)) }
         val trp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         trp.topMargin = dp(8)

@@ -798,6 +798,7 @@ class SwapService : AccessibilityService() {
         runGen++
         val gen = runGen
         applyRunUi(true)
+        playYalla()
         Diag.log("▶ ابدأ (${if (Prefs.isTimer(this)) "مؤقت" else "تلقائي"})")
         if (!KeepAliveService.running) KeepAliveService.start(this)
         val t = Thread { runLoop(gen, cle, wiz, box) }
@@ -1047,6 +1048,18 @@ class SwapService : AccessibilityService() {
             if (best >= 0 && bd <= tol) used[best] = true else missing++
         }
         return missing
+    }
+
+    /** صوت «يلا بينا» أول ما البوت يبدأ. */
+    private fun playYalla() {
+        if (!Prefs.sp(this).getBoolean("sound", true)) return
+        try {
+            val mp = android.media.MediaPlayer.create(this, R.raw.yalla) ?: return
+            mp.setOnCompletionListener { it.release() }
+            mp.start()
+        } catch (t: Throwable) {
+            Diag.err("sound", t)
+        }
     }
 
     // ================================================================ إعادة الاتصال التلقائي
@@ -1534,6 +1547,7 @@ class SwapService : AccessibilityService() {
         runGen++
         val gen = runGen
         applyRunUi(true)
+        playYalla()
         Diag.log("▶ بوت التاجر (${steps.size} خطوة)")
         if (!KeepAliveService.running) KeepAliveService.start(this)
         val rep = Trade.repeat(this)
