@@ -53,5 +53,7 @@
             android:name=".ControlReceiver"
             android:exported="false" />
 
+            <activity android:name=".TradeActivity" android:exported="false" />
+        <receiver android:name=".TradeAlarm" android:exported="false" />
     </application>
 </manifest>

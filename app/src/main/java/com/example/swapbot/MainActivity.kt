@@ -180,6 +180,10 @@ class MainActivity : Activity() {
         val gp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         gp.topMargin = dp(10)
         run.addView(go, gp)
+        val tr = Ui.btn(this, "🛒  بوت التاجر", Ui.AMBER, 15f) { safeStart(Intent(this, TradeActivity::class.java)) }
+        val trp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        trp.topMargin = dp(8)
+        run.addView(tr, trp)
         val rc = Ui.btn(this, "🔄  إعادة الاتصال ورجوع اللعبة", Ui.BLUE, 15f) { reconnect() }
         val rcp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         rcp.topMargin = dp(8)

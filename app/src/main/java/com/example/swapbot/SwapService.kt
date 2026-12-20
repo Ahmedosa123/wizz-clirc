@@ -115,6 +115,7 @@ class SwapService : AccessibilityService() {
         Prefs.migrateLayout(this)
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         Diag.log("خدمة الوصول اشتغلت")
+        Trade.schedule(this)
         // نظهر اللوحة فوراً عشان تلاقيها من أول لحظة
         main.postDelayed({
             try {
@@ -448,7 +449,19 @@ class SwapService : AccessibilityService() {
         }
     }
 
+    /** لما الوضع يتغيّر من التطبيق (سويتش ↔ تاجر). */
+    fun refreshMode() {
+        main.post {
+            if (running) return@post
+            val t = Trade.isOn(this)
+            setupBtn?.text = if (t) "⏺" else "⚙"
+            setupBtn?.background = Ui.bg(this, if (t) Ui.RED else Ui.BLUE, 10)
+            setStatus(if (t) "وضع التاجر: ⏺ تسجيل • ▶ تشغيل" else if (Prefs.isSetupDone(this)) "جاهز — اضغط ابدأ" else "محتاج إعداد (اضغط ⚙)")
+        }
+    }
+
     private fun hideOverlayNow() {
+        if (recording) stopRecording()
         hideMarkers()
         panel?.let { winRemove(it) }
         panel = null
@@ -492,7 +505,7 @@ class SwapService : AccessibilityService() {
         st.setPadding(0, 0, dp(8), 0)
 
         val tg = Ui.btn(this, "▶ ابدأ", Ui.GREEN, 13f) { toggleBot() }
-        val sb = Ui.btn(this, "⚙", Ui.BLUE, 13f) { onSetupButton() }
+        val sb = Ui.btn(this, if (Trade.isOn(this)) "⏺" else "⚙", if (Trade.isOn(this)) Ui.RED else Ui.BLUE, 13f) { onSetupButton() }
         val gb = Ui.btn(this, "🎮", Ui.AMBER, 13f) { openGame() }
         val cb = Ui.btn(this, "✕", Ui.GRAY, 13f) { hideOverlay() }
 
@@ -587,6 +600,10 @@ class SwapService : AccessibilityService() {
 
     private fun onSetupButton() {
         if (running) return
+        if (Trade.isOn(this)) {
+            if (recording) stopRecording() else startRecording()
+            return
+        }
         if (setupStep == 0) enterSetup(1) else exitSetup()
     }
 
@@ -745,6 +762,8 @@ class SwapService : AccessibilityService() {
 
     private fun startBot() {
         if (running) return
+        if (recording) { stopRecording(); return }
+        if (Trade.isOn(this)) { startTrade(); return }
         if (setupStep != 0) {
             toast("كمّل خطوات الإعداد الأول")
             return
@@ -1023,6 +1042,192 @@ class SwapService : AccessibilityService() {
             if (best >= 0 && bd <= tol) used[best] = true else missing++
         }
         return missing
+    }
+
+    // ================================================================ بوت التاجر
+
+    @Volatile
+    private var recording = false
+    private var recView: View? = null
+    private var recLp: WindowManager.LayoutParams? = null
+    private var recStop: TextView? = null
+    private val recSteps = ArrayList<Trade.Step>()
+    private var recLast = 0L
+
+    /** تسجيل: طبقة شفافة على الشاشة كلها بتسجّل كل ضغطة/سحبة وتبعتها للعبة. */
+    private fun startRecording() {
+        if (recording || running) return
+        if (!License.valid(this)) { toast(License.status(this).second); return }
+        ensurePanel()
+        recSteps.clear()
+        recLast = System.currentTimeMillis()
+        val v = View(this)
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        v.setBackgroundColor(0x14E5484D)
+        var dx = 0f; var dy = 0f; var t0 = 0L; var down = 0L
+        v.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { dx = e.rawX; dy = e.rawY; t0 = System.currentTimeMillis(); down = t0 }
+                MotionEvent.ACTION_UP -> {
+                    val now = System.currentTimeMillis()
+                    val dur = (now - down).coerceIn(40L, 3000L)
+                    val moved = Math.hypot((e.rawX - dx).toDouble(), (e.rawY - dy).toDouble()) > dp(18)
+                    val st = if (moved)
+                        Trade.Step(t0 - recLast, dx.toInt(), dy.toInt(), e.rawX.toInt(), e.rawY.toInt(), dur.coerceAtLeast(150L))
+                    else
+                        Trade.Step(t0 - recLast, dx.toInt(), dy.toInt(), dx.toInt(), dy.toInt(), if (dur > 450) dur else 60L)
+                    recSteps.add(st)
+                    recLast = now
+                    recStop?.text = "⏹ حفظ التسجيل (${recSteps.size})"
+                    passThrough(st)
+                }
+            }
+            true
+        }
+        try {
+            wm?.addView(v, lp)
+        } catch (t: Throwable) {
+            Diag.err("rec overlay", t); return
+        }
+        recView = v; recLp = lp
+        // زر الإيقاف فوق الطبقة
+        val b = Ui.btn(this, "⏹ حفظ التسجيل (0)", Ui.RED, 14f) { stopRecording() }
+        val blp = newLp(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, dp(12), dp(40))
+        if (winAdd(b, blp)) recStop = b
+        makeDraggable(b, b, blp)
+        panel?.visibility = View.GONE
+        recording = true
+        Diag.log("⏺ بدأ تسجيل التاجر")
+        toast("بيسجّل… العب عادي (سجّل وتسوّق وامشي وبيع)، وفي الآخر اضغط حفظ")
+    }
+
+    /** نبعت اللمسة للعبة: نخلّي الطبقة مش بتستقبل لمس لحظياً. */
+    private fun passThrough(st: Trade.Step) {
+        val v = recView ?: return
+        val lp = recLp ?: return
+        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        winUpdate(v, lp)
+        main.postDelayed({
+            gestureAsync(st) {
+                main.postDelayed({
+                    if (recView === v) {
+                        lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                        winUpdate(v, lp)
+                    }
+                }, 60)
+            }
+        }, 30)
+    }
+
+    private fun stopRecording() {
+        if (!recording) return
+        recording = false
+        recView?.let { winRemove(it) }
+        recStop?.let { winRemove(it) }
+        recView = null; recLp = null; recStop = null
+        panel?.visibility = View.VISIBLE
+        if (recSteps.isNotEmpty()) {
+            Trade.saveSteps(this, ArrayList(recSteps))
+            setStatus("اتسجّلت ${recSteps.size} خطوة ✓")
+            toast("اتحفظ ${recSteps.size} خطوة. اضغط ▶ للتشغيل")
+        } else {
+            setStatus("ما اتسجّلش حاجة")
+        }
+        Diag.log("⏹ التسجيل: ${recSteps.size} خطوة")
+    }
+
+    private fun startTrade() {
+        if (!License.valid(this)) {
+            val st = License.status(this).second
+            setStatus(st); toast("$st — فعّل الكود من التطبيق"); return
+        }
+        val steps = Trade.steps(this)
+        if (steps.isEmpty()) {
+            toast("مفيش خطوات. اضغط ⏺ وسجّل رحلة مرة واحدة")
+            setStatus("اضغط ⏺ للتسجيل")
+            return
+        }
+        ensurePanel()
+        if (panelHits(null, steps.map { Prefs.Pt(it.x1, it.y1) })) {
+            setStatus("حرّك اللوحة بعيد عن أماكن الضغط")
+            toast("اللوحة فوق مكان بتضغط عليه في التسجيل، صغّرها أو اسحبها بعيد")
+            return
+        }
+        endMsg = null
+        running = true
+        runGen++
+        val gen = runGen
+        applyRunUi(true)
+        Diag.log("▶ بوت التاجر (${steps.size} خطوة)")
+        if (!KeepAliveService.running) KeepAliveService.start(this)
+        val rep = Trade.repeat(this)
+        val t = Thread {
+            try {
+                var round = 0
+                do {
+                    round++
+                    for ((i, st) in steps.withIndex()) {
+                        if (!alive(gen)) break
+                        var left = st.delay
+                        while (alive(gen) && left > 0) {
+                            setStatus("رحلة $round • خطوة ${i + 1}/${steps.size} بعد ${left / 1000 + 1} ث")
+                            val s = minOf(500L, left)
+                            sleepRun(gen, s)
+                            left -= s
+                        }
+                        if (!alive(gen)) break
+                        if (!License.valid(this)) { stopWith("انتهت صلاحية الكود"); break }
+                        setStatus("رحلة $round • خطوة ${i + 1}/${steps.size}")
+                        gestureWait(st)
+                    }
+                    if (alive(gen) && rep) sleepRun(gen, 2000)
+                } while (alive(gen) && rep)
+                if (alive(gen)) endMsg = "خلصت الرحلة ✓"
+            } catch (t: Throwable) {
+                Diag.err("trade", t)
+                endMsg = "حصل خطأ في بوت التاجر"
+            } finally {
+                main.post { finishRun(gen) }
+            }
+        }
+        t.isDaemon = true
+        t.name = "trade-loop"
+        t.start()
+    }
+
+    private fun buildGesture(st: Trade.Step): GestureDescription {
+        val path = Path()
+        path.moveTo(st.x1.coerceAtLeast(1).toFloat(), st.y1.coerceAtLeast(1).toFloat())
+        if (st.isSwipe) path.lineTo(st.x2.coerceAtLeast(1).toFloat(), st.y2.coerceAtLeast(1).toFloat())
+        return GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, st.dur.coerceIn(40L, 3000L)))
+            .build()
+    }
+
+    private fun gestureAsync(st: Trade.Step, done: () -> Unit) {
+        try {
+            val sent = dispatchGesture(buildGesture(st), object : GestureResultCallback() {
+                override fun onCompleted(g: GestureDescription?) = done()
+                override fun onCancelled(g: GestureDescription?) = done()
+            }, null)
+            if (!sent) done()
+        } catch (t: Throwable) {
+            Diag.err("gesture", t); done()
+        }
+    }
+
+    private fun gestureWait(st: Trade.Step) {
+        val latch = CountDownLatch(1)
+        main.post { gestureAsync(st) { latch.countDown() } }
+        latch.await(st.dur + 2000, TimeUnit.MILLISECONDS)
     }
 
     // ================================================================ الضغط ولقطة الشاشة
