@@ -343,7 +343,7 @@ class SwapService : AccessibilityService() {
             val saved = Prefs.getBox(this)
             val dm = resources.displayMetrics
             val fw = saved?.w ?: (dm.widthPixels * 0.5f).toInt()
-            val fh = saved?.h ?: dp(14)
+            val fh = saved?.h ?: dp(24)
             val lp = newLp(fw, fh, saved?.x ?: ((dm.widthPixels - fw) / 2), saved?.y ?: (dm.heightPixels * 0.30f).toInt())
             val fv = FrameView(this)
             attachFrameTouch(fv, lp)
@@ -671,17 +671,17 @@ class SwapService : AccessibilityService() {
                 nx?.text = "التالي ▸"
             }
             3 -> {
-                title?.text = "الخطوة 3 من 3 — Recovery وشريط الدم"
+                title?.text = "الخطوة 3 من 3 — Recovery ورقم الدم"
                 text?.text = "حط الدايرة الخضرا (3) فوق زر مهارة Recovery، " +
-                    "وحط الشريط الأحمر فوق شريط الدم بتاعك بالظبط. " +
-                    "اسحبه لتحريكه، ومن النقطة البيضاء في طرفه اسحب لتكبيره أو تصغيره. الدم لازم يكون كامل وقت الاختبار."
+                    "وحط الشريط الأحمر فوق رقم الدم (زي 6599/6599) بحيث يغطي الرقم كله. " +
+                    "اسحبه لتحريكه، ومن النقطة البيضاء في طرفه اسحب لتكبيره أو تصغيره."
                 pv?.visibility = View.VISIBLE
                 nx?.text = "اختبار ✓"
             }
             4 -> {
                 title?.text = "النتيجة"
-                text?.text = "قريت الدم: $count% ✓\n" +
-                    "لو الرقم قريب من نسبة دمك الحقيقية يبقى تمام. لو بعيد، ظبط مكان الشريط ورجّع الاختبار."
+                text?.text = "قريت الدم: $lastHpText = $count% ✓\n" +
+                    "لو الرقم صح يبقى تمام. لو غلط، كبّر الشريط الأحمر عشان يغطي رقم الدم كله ورجّع الاختبار."
                 pv?.visibility = View.VISIBLE
                 nx?.text = "تم ✓"
             }
@@ -709,7 +709,9 @@ class SwapService : AccessibilityService() {
         Thread {
             try {
                 Thread.sleep(450)
-                val px = grabRegion(box)
+                val hr = readHp(box)
+                val px = hr?.let { 0 }
+                if (hr != null) lastHpText = hr.second
                 main.post {
                     if (px == null) {
                         showMarkers()
@@ -719,8 +721,8 @@ class SwapService : AccessibilityService() {
                             "ما قدرتش أقرا الشاشة. تأكد إن الإطار جوه الشاشة وحاول تاني."
                         setStatus("فشل الاختبار")
                     } else {
-                        val n = hpPercent(px, box.w, box.h)
-                        Diag.log("اختبار الإعداد: دم $n% (${box.w}×${box.h})")
+                        val n = hr!!.first
+                        Diag.log("اختبار الإعداد: دم ${hr.second} = $n% (${box.w}×${box.h})")
                         setupStep = 4
                         updateSetupUi(n)
                         setStatus("تمام ✓")
@@ -884,8 +886,8 @@ class SwapService : AccessibilityService() {
                 stopWith("انتهت صلاحية الكود")
                 return
             }
-            val px = grabRegion(box)
-            if (px == null) {
+            val hr = readHp(box)
+            if (hr == null) {
                 readFails++
                 if (readFails >= 8) {
                     stopWith(
@@ -898,7 +900,7 @@ class SwapService : AccessibilityService() {
                 continue
             }
             readFails = 0
-            val hp = hpPercent(px, box.w, box.h)
+            val hp = hr.first
             val now = System.currentTimeMillis()
             val leftS = (nextShield - now) / 1000
             setStatus("الدم $hp% — الشيلد بعد ${maxOf(0L, leftS)} ث (تمت $cycles)")
@@ -954,10 +956,10 @@ class SwapService : AccessibilityService() {
         var good = 0
         sleepRun(gen, 1200)
         while (alive(gen) && System.currentTimeMillis() - t0 < cfg.verifyMs) {
-            val px = grabRegion(box)
-            if (px != null) {
-                val hp = hpPercent(px, box.w, box.h)
-                setStatus("بيعالج… الدم $hp%")
+            val hr = readHp(box)
+            if (hr != null) {
+                val hp = hr.first
+                setStatus("بيعالج… الدم ${hr.second}")
                 if (hp >= cfg.hpBack) {
                     good++
                     if (good >= 2) return true
@@ -968,6 +970,81 @@ class SwapService : AccessibilityService() {
             sleepRun(gen, cfg.scanMs)
         }
         return false
+    }
+
+    private var lastHpText = ""
+    private var hpOcr: com.google.mlkit.vision.text.TextRecognizer? = null
+    private var ocrMiss = 0
+
+    /**
+     * قراءة الدم: الأول نقرا الرقم (زي 6599/6599) من جوه الشريط الأحمر،
+     * ولو ما اتقراش نرجع لطريقة لون الشريط. بيرجّع (النسبة، النص المعروض).
+     */
+    private fun readHp(box: Prefs.Box): Pair<Int, String>? {
+        val full = grabFull() ?: return null
+        try {
+            if (box.x < 0 || box.y < 0 || box.w <= 0 || box.h <= 0 || box.x + box.w > full.width || box.y + box.h > full.height) {
+                if (shotErrors.add(-1)) Diag.log("الشريط خارج حدود الشاشة")
+                return null
+            }
+            val crop = Bitmap.createBitmap(full, box.x, box.y, box.w, box.h)
+            try {
+                val t = ocrNumbers(crop)
+                val m = t?.let { Regex("(\\d{1,7})\\s*/\\s*(\\d{1,7})").find(it.replace(" ", "")) }
+                if (m != null) {
+                    val cur = m.groupValues[1].toLong()
+                    val max = m.groupValues[2].toLong()
+                    if (max > 0 && cur <= max * 105 / 100) {
+                        ocrMiss = 0
+                        val pct = (cur * 100 / max).toInt().coerceIn(0, 100)
+                        return Pair(pct, "$cur/$max")
+                    }
+                }
+                ocrMiss++
+                if (ocrMiss == 5) Diag.log("رقم الدم مش بيتقري (آخر قراية: «${t ?: "-"}») — بستخدم لون الشريط")
+                val px = IntArray(box.w * box.h)
+                crop.getPixels(px, 0, box.w, 0, 0, box.w, box.h)
+                val p = hpPercent(px, box.w, box.h)
+                return Pair(p, "$p%")
+            } finally {
+                crop.recycle()
+            }
+        } finally {
+            full.recycle()
+        }
+    }
+
+    /** OCR لقطعة صغيرة: نكبّرها ونحط حواليها هامش عشان القراية تبقى أدق. */
+    private fun ocrNumbers(src: Bitmap): String? {
+        val k = maxOf(1f, 72f / src.height)
+        val w = (src.width * k).toInt().coerceAtMost(2000)
+        val h = (src.height * k).toInt()
+        val big = Bitmap.createScaledBitmap(src, w, h, true)
+        val pad = 24
+        val canvasBmp = Bitmap.createBitmap(w + pad * 2, h + pad * 2, Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(canvasBmp)
+        cv.drawColor(Color.BLACK)
+        cv.drawBitmap(big, pad.toFloat(), pad.toFloat(), null)
+        big.recycle()
+        try {
+            val rec = hpOcr ?: com.google.mlkit.vision.text.TextRecognition.getClient(
+                com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS
+            ).also { hpOcr = it }
+            val latch = CountDownLatch(1)
+            val res = AtomicReference<String?>(null)
+            rec.process(com.google.mlkit.vision.common.InputImage.fromBitmap(canvasBmp, 0))
+                .addOnSuccessListener { res.set(it.text) }
+                .addOnCompleteListener { latch.countDown() }
+            latch.await(3, TimeUnit.SECONDS)
+            return res.get()
+                ?.replace('O', '0')?.replace('o', '0')?.replace('l', '1')?.replace('I', '1')
+                ?.replace('\\', '/')?.replace('|', '/')
+        } catch (t: Throwable) {
+            Diag.err("hp ocr", t)
+            return null
+        } finally {
+            canvasBmp.recycle()
+        }
     }
 
     /** نسبة الدم 0..100: كام عمود في الشريط لونه أحمر (دم موجود). */
