@@ -115,6 +115,7 @@ class SwapService : AccessibilityService() {
         Prefs.migrateLayout(this)
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         Diag.log("خدمة الوصول اشتغلت")
+        if (Prefs.sp(this).getBoolean("rcOn", false)) main.postDelayed({ startWatch() }, 3000)
         Trade.schedule(this)
         // نظهر اللوحة فوراً عشان تلاقيها من أول لحظة
         main.postDelayed({
@@ -507,6 +508,9 @@ class SwapService : AccessibilityService() {
         val tg = Ui.btn(this, "▶ ابدأ", Ui.GREEN, 13f) { toggleBot() }
         val sb = Ui.btn(this, if (Trade.isOn(this)) "⏺" else "⚙", if (Trade.isOn(this)) Ui.RED else Ui.BLUE, 13f) { onSetupButton() }
         val gb = Ui.btn(this, "🎮", Ui.AMBER, 13f) { openGame() }
+        val rcb = Ui.btn(this, "🛜", if (Prefs.sp(this).getBoolean("rcOn", false)) Ui.GREEN else Ui.GRAY, 13f) { toggleWatch() }
+        rcb.setOnLongClickListener { startTeach(); true }
+        watchBtn = rcb
         val cb = Ui.btn(this, "✕", Ui.GRAY, 13f) { hideOverlay() }
 
         var minimized = false
@@ -517,6 +521,7 @@ class SwapService : AccessibilityService() {
             st.visibility = vis
             sb.visibility = vis
             gb.visibility = vis
+            rcb.visibility = vis
             cb.visibility = vis
             if (minimized) setupBox?.visibility = View.GONE
             else if (setupStep != 0) setupBox?.visibility = View.VISIBLE
@@ -525,7 +530,7 @@ class SwapService : AccessibilityService() {
 
         row.addView(handle)
         row.addView(st)
-        for (b in listOf(tg, sb, gb, mn, cb)) {
+        for (b in listOf(tg, sb, rcb, gb, mn, cb)) {
             val p = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             p.leftMargin = dp(6)
             row.addView(b, p)
@@ -1044,6 +1049,289 @@ class SwapService : AccessibilityService() {
         return missing
     }
 
+    // ================================================================ إعادة الاتصال التلقائي
+
+    private var watchBtn: TextView? = null
+
+    @Volatile
+    private var watchGen = 0
+
+    @Volatile
+    private var watching = false
+    private var lastDisconnectAt = 0L
+    private var reconnects = 0
+    private var ocr: com.google.mlkit.vision.text.TextRecognizer? = null
+
+    /** كلمات زرار إعادة الاتصال (بتتضغط على طول). */
+    private val btnWords = listOf(
+        "reconnect", "re-connect", "retry", "try again", "reconnection", "relogin", "re-login", "reload",
+        "إعادة الاتصال", "اعادة الاتصال", "إعادة الربط", "اعادة الربط", "إعادة المحاولة", "اعادة المحاولة",
+        "أعد الاتصال", "حاول مرة أخرى", "حاول مجددا", "إعادة تحميل"
+    )
+
+    /** كلمات بتقول إن فيه فصل (تخلّي "OK/تأكيد" يتضغط). */
+    private val ctxWords = listOf(
+        "disconnect", "connection", "network", "lost", "timeout", "time out", "server", "offline", "failed to connect",
+        "انقطع", "الاتصال", "الشبكة", "فشل", "السيرفر", "الخادم", "مقطوع"
+    )
+    private val okWords = listOf("ok", "okay", "confirm", "yes", "connect", "موافق", "تأكيد", "نعم", "حسنا", "اتصال")
+
+    /** بعد الفصل: شاشة الدخول. */
+    private val loginWords = listOf("start", "enter game", "enter", "login", "log in", "tap to start", "play", "دخول", "ابدأ", "ادخل", "تسجيل الدخول")
+
+    private fun norm(t: String) = t.lowercase().replace("ـ", "").replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").trim()
+
+    private fun toggleWatch() {
+        if (watching) stopWatch() else startWatch()
+    }
+
+    private fun setWatchUi() {
+        main.post {
+            watchBtn?.background = Ui.bg(this, if (watching) Ui.GREEN else Ui.GRAY, 10)
+        }
+    }
+
+    private fun startWatch() {
+        if (watching) return
+        if (!License.valid(this)) { toast(License.status(this).second); return }
+        watching = true
+        watchGen++
+        val gen = watchGen
+        Prefs.sp(this).edit().putBoolean("rcOn", true).apply()
+        setWatchUi()
+        toast("🛜 مراقبة إعادة الاتصال شغّالة")
+        Diag.log("🛜 مراقبة إعادة الاتصال: تشغيل")
+        if (!KeepAliveService.running) KeepAliveService.start(this)
+        val t = Thread {
+            while (watching && gen == watchGen) {
+                try {
+                    val hit = scanOnce()
+                    sleepW(gen, if (hit) 8000L else 3500L)
+                } catch (t: Throwable) {
+                    Diag.err("watch", t)
+                    sleepW(gen, 5000L)
+                }
+            }
+        }
+        t.isDaemon = true
+        t.name = "reconnect-watch"
+        t.start()
+    }
+
+    private fun stopWatch() {
+        watching = false
+        watchGen++
+        Prefs.sp(this).edit().putBoolean("rcOn", false).apply()
+        setWatchUi()
+        toast("🛜 مراقبة إعادة الاتصال وقفت")
+        Diag.log("🛜 مراقبة إعادة الاتصال: إيقاف")
+    }
+
+    private fun sleepW(gen: Int, ms: Long) {
+        var left = ms
+        while (left > 0 && watching && gen == watchGen) {
+            val s = minOf(250L, left)
+            try { Thread.sleep(s) } catch (_: InterruptedException) { return }
+            left -= s
+        }
+    }
+
+    private fun hitDone(how: String, label: String) {
+        reconnects++
+        lastDisconnectAt = System.currentTimeMillis()
+        Diag.log("🛜 ضغطت «$label» ($how) — مرة رقم $reconnects")
+        main.post { toast("🛜 إعادة اتصال تلقائي ✓ ($reconnects)") }
+    }
+
+    /** دورة واحدة: نصوص الواجهة ← قراءة الشاشة (OCR) ← الزرار المتعلَّم. */
+    private fun scanOnce(): Boolean {
+        if (recording || teaching) return false
+        if (scanNodes()) return true
+        val bmp = grabFull() ?: return false
+        try {
+            if (scanOcr(bmp)) return true
+            if (scanTemplate(bmp)) return true
+        } finally {
+            bmp.recycle()
+        }
+        return false
+    }
+
+    // ---- 1) نصوص الواجهة (لو الرسالة نافذة أندرويد عادية)
+    private fun scanNodes(): Boolean {
+        val roots = ArrayList<android.view.accessibility.AccessibilityNodeInfo>()
+        try {
+            for (w in windows) w.root?.let { roots.add(it) }
+        } catch (_: Throwable) {}
+        if (roots.isEmpty()) rootInActiveWindow?.let { roots.add(it) }
+        val texts = ArrayList<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>()
+        for (r in roots) collect(r, texts, 0)
+        if (texts.isEmpty()) return false
+        val all = texts.joinToString(" ") { norm(it.first) }
+        val ctx = ctxWords.any { all.contains(norm(it)) }
+        val recent = System.currentTimeMillis() - lastDisconnectAt < 180_000
+        for ((t, n) in texts) {
+            val nt = norm(t)
+            if (nt.length > 40) continue
+            val isBtn = btnWords.any { nt.contains(norm(it)) } ||
+                (ctx && okWords.any { nt == norm(it) }) ||
+                (recent && loginWords.any { nt == norm(it) })
+            if (!isBtn) continue
+            var c: android.view.accessibility.AccessibilityNodeInfo? = n
+            var d = 0
+            while (c != null && !c.isClickable && d < 5) { c = c.parent; d++ }
+            if (c != null && c.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) {
+                hitDone("نص", t); return true
+            }
+            val b = Rect(); n.getBoundsInScreen(b)
+            if (b.width() > 0 && tap(Prefs.Pt(b.centerX(), b.centerY()))) { hitDone("نص", t); return true }
+        }
+        return false
+    }
+
+    private fun collect(n: android.view.accessibility.AccessibilityNodeInfo, out: MutableList<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>, depth: Int) {
+        if (depth > 25 || out.size > 300) return
+        if (n.packageName?.toString() == packageName) return
+        val t = (n.text ?: n.contentDescription)?.toString()
+        if (!t.isNullOrBlank()) out.add(t to n)
+        for (i in 0 until n.childCount) n.getChild(i)?.let { collect(it, out, depth + 1) }
+    }
+
+    // ---- 2) قراءة الشاشة (OCR) للنص الإنجليزي جوه اللعبة
+    private fun scanOcr(full: Bitmap): Boolean {
+        val scale = if (full.width > 1400) 1400f / full.width else 1f
+        val bmp = if (scale < 1f) Bitmap.createScaledBitmap(full, (full.width * scale).toInt(), (full.height * scale).toInt(), true) else full
+        try {
+            val rec = ocr ?: com.google.mlkit.vision.text.TextRecognition.getClient(
+                com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS
+            ).also { ocr = it }
+            val latch = CountDownLatch(1)
+            val res = AtomicReference<com.google.mlkit.vision.text.Text?>(null)
+            rec.process(com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0))
+                .addOnSuccessListener { res.set(it) }
+                .addOnCompleteListener { latch.countDown() }
+            latch.await(5, TimeUnit.SECONDS)
+            val text = res.get() ?: return false
+            val lines = text.textBlocks.flatMap { it.lines }
+            val all = norm(text.text)
+            val ctx = ctxWords.any { all.contains(norm(it)) }
+            val recent = System.currentTimeMillis() - lastDisconnectAt < 180_000
+            for (l in lines) {
+                val nt = norm(l.text)
+                if (nt.length > 30) continue
+                val isBtn = btnWords.any { nt.contains(norm(it)) } ||
+                    (ctx && okWords.any { nt == norm(it) }) ||
+                    (recent && loginWords.any { nt == norm(it) })
+                if (!isBtn) continue
+                val b = l.boundingBox ?: continue
+                val x = (b.centerX() / scale).toInt()
+                val y = (b.centerY() / scale).toInt()
+                if (tap(Prefs.Pt(x, y))) { hitDone("قراءة الشاشة", l.text); return true }
+            }
+            return false
+        } finally {
+            if (bmp !== full) bmp.recycle()
+        }
+    }
+
+    // ---- 3) الزرار المتعلَّم (أي لغة): بصمة صغيرة للزرار وندوّر عليها في الشاشة
+    @Volatile
+    private var teaching = false
+    private var teachView: View? = null
+    private val TS = 16 // بصمة 16×16
+    private val DS = 4  // تصغير الشاشة 4 مرات
+
+    private fun startTeach() {
+        if (teaching || recording) return
+        teaching = true
+        val v = View(this)
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        v.setBackgroundColor(0x223B82F6)
+        v.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_UP) {
+                val x = e.rawX.toInt(); val y = e.rawY.toInt()
+                winRemove(v); teachView = null
+                Thread {
+                    try {
+                        Thread.sleep(250)
+                        val bmp = grabFull()
+                        if (bmp != null) {
+                            val ok = saveTemplate(bmp, x, y)
+                            bmp.recycle()
+                            main.post { toast(if (ok) "📸 اتعلّمت زرار إعادة الاتصال ✓" else "ما قدرتش أتعلّم، جرّب تاني") }
+                            if (ok) tap(Prefs.Pt(x, y))
+                        }
+                    } finally {
+                        teaching = false
+                    }
+                }.start()
+            }
+            true
+        }
+        try { wm?.addView(v, lp); teachView = v } catch (t: Throwable) { teaching = false; Diag.err("teach", t); return }
+        toast("📸 اضغط على زرار «إعادة الاتصال» اللي ظاهر في اللعبة دلوقتي")
+        main.postDelayed({ if (teachView === v) { winRemove(v); teachView = null; teaching = false } }, 20000)
+    }
+
+    /** بصمة رمادي 16×16 لمنطقة 64×64 (بعد التصغير) حوالين الضغطة. */
+    private fun saveTemplate(bmp: Bitmap, x: Int, y: Int): Boolean {
+        val half = TS * DS / 2
+        val x0 = x - half; val y0 = y - half
+        if (x0 < 0 || y0 < 0 || x0 + TS * DS > bmp.width || y0 + TS * DS > bmp.height) return false
+        val small = Bitmap.createScaledBitmap(Bitmap.createBitmap(bmp, x0, y0, TS * DS, TS * DS), TS, TS, true)
+        val px = IntArray(TS * TS); small.getPixels(px, 0, TS, 0, 0, TS, TS); small.recycle()
+        val g = px.joinToString(",") { gray(it).toString() }
+        // لازم البصمة يكون فيها تفاصيل (مش لون واحد)
+        val vals = px.map { gray(it) }
+        if (vals.max() - vals.min() < 25) return false
+        Prefs.sp(this).edit().putString("rcTpl", g).apply()
+        Diag.log("📸 اتعلّمت بصمة زرار إعادة الاتصال عند ($x,$y)")
+        return true
+    }
+
+    private fun gray(p: Int) = (Color.red(p) * 30 + Color.green(p) * 59 + Color.blue(p) * 11) / 100
+
+    private fun scanTemplate(full: Bitmap): Boolean {
+        val raw = Prefs.sp(this).getString("rcTpl", null) ?: return false
+        val tpl = raw.split(",").mapNotNull { it.toIntOrNull() }.toIntArray()
+        if (tpl.size != TS * TS) return false
+        val w = full.width / DS; val h = full.height / DS
+        val small = Bitmap.createScaledBitmap(full, w, h, true)
+        val px = IntArray(w * h); small.getPixels(px, 0, w, 0, 0, w, h); small.recycle()
+        val g = IntArray(w * h) { gray(px[it]) }
+        var best = Int.MAX_VALUE; var bx = 0; var by = 0
+        val limit = TS * TS * 18 // متوسط فرق 18 درجة
+        var y = 0
+        while (y <= h - TS) {
+            var x = 0
+            while (x <= w - TS) {
+                var sum = 0
+                var j = 0
+                while (j < TS && sum < best && sum < limit) {
+                    val row = (y + j) * w + x
+                    val tr = j * TS
+                    for (i in 0 until TS) sum += abs(g[row + i] - tpl[tr + i])
+                    j++
+                }
+                if (sum < best) { best = sum; bx = x; by = y }
+                x += 1
+            }
+            y += 1
+        }
+        if (best >= limit) return false
+        val cx = (bx + TS / 2) * DS; val cy = (by + TS / 2) * DS
+        if (tap(Prefs.Pt(cx, cy))) { hitDone("الزرار المتعلَّم", "إعادة الاتصال"); return true }
+        return false
+    }
+
     // ================================================================ بوت التاجر
 
     @Volatile
@@ -1265,52 +1553,64 @@ class SwapService : AccessibilityService() {
         return ok.get()
     }
 
+    private val shotLock = Object()
+    private var lastShotAt = 0L
+
+    /** لقطة شاشة كاملة (Bitmap عادي). متسلسلة ومحدودة السرعة عشان البوت والمراقب ما يتخانقوش. */
+    private fun grabFull(): Bitmap? {
+        synchronized(shotLock) {
+            val wait = 400L - (System.currentTimeMillis() - lastShotAt)
+            if (wait > 0) try { Thread.sleep(wait) } catch (_: InterruptedException) {}
+            val latch = CountDownLatch(1)
+            val out = AtomicReference<Bitmap?>(null)
+            main.post {
+                try {
+                    takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            try {
+                                val hb = screenshot.hardwareBuffer
+                                val hw = Bitmap.wrapHardwareBuffer(hb, screenshot.colorSpace)
+                                if (hw != null) {
+                                    out.set(hw.copy(Bitmap.Config.ARGB_8888, false))
+                                    hw.recycle()
+                                }
+                                hb.close()
+                            } catch (t: Throwable) {
+                                Diag.err("shot", t)
+                            }
+                            latch.countDown()
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            lastShotError = errorCode
+                            if (shotErrors.add(errorCode)) Diag.log("لقطة الشاشة فشلت (كود $errorCode)")
+                            latch.countDown()
+                        }
+                    })
+                } catch (t: Throwable) {
+                    Diag.err("takeScreenshot", t)
+                    latch.countDown()
+                }
+            }
+            latch.await(3, TimeUnit.SECONDS)
+            lastShotAt = System.currentTimeMillis()
+            return out.get()
+        }
+    }
+
     /** بكسلات منطقة من الشاشة (w*h) أو null لو فشلت اللقطة أو المنطقة خارج الشاشة. */
     private fun grabRegion(r: Prefs.Box): IntArray? {
-        val latch = CountDownLatch(1)
-        val out = AtomicReference<IntArray?>(null)
-        main.post {
-            try {
-                takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-                    override fun onSuccess(screenshot: ScreenshotResult) {
-                        try {
-                            val hb = screenshot.hardwareBuffer
-                            val hw = Bitmap.wrapHardwareBuffer(hb, screenshot.colorSpace)
-                            if (hw != null) {
-                                val sw = hw.copy(Bitmap.Config.ARGB_8888, false)
-                                if (sw != null) {
-                                    if (r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0 &&
-                                        r.x + r.w <= sw.width && r.y + r.h <= sw.height
-                                    ) {
-                                        val arr = IntArray(r.w * r.h)
-                                        sw.getPixels(arr, 0, r.w, r.x, r.y, r.w, r.h)
-                                        out.set(arr)
-                                    } else if (shotErrors.add(-1)) {
-                                        Diag.log("الإطار خارج حدود الشاشة (${r.x},${r.y} ${r.w}×${r.h} / ${sw.width}×${sw.height})")
-                                    }
-                                    sw.recycle()
-                                }
-                                hw.recycle()
-                            }
-                            hb.close()
-                        } catch (t: Throwable) {
-                            Diag.err("shot", t)
-                        }
-                        latch.countDown()
-                    }
-
-                    override fun onFailure(errorCode: Int) {
-                        lastShotError = errorCode
-                        if (shotErrors.add(errorCode)) Diag.log("لقطة الشاشة فشلت (كود $errorCode)")
-                        latch.countDown()
-                    }
-                })
-            } catch (t: Throwable) {
-                Diag.err("takeScreenshot", t)
-                latch.countDown()
+        val sw = grabFull() ?: return null
+        try {
+            if (r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0 && r.x + r.w <= sw.width && r.y + r.h <= sw.height) {
+                val arr = IntArray(r.w * r.h)
+                sw.getPixels(arr, 0, r.w, r.x, r.y, r.w, r.h)
+                return arr
             }
+            if (shotErrors.add(-1)) Diag.log("الإطار خارج حدود الشاشة (${r.x},${r.y} ${r.w}×${r.h} / ${sw.width}×${sw.height})")
+            return null
+        } finally {
+            sw.recycle()
         }
-        latch.await(3, TimeUnit.SECONDS)
-        return out.get()
     }
 }

@@ -59,3 +59,8 @@ android {
         jvmTarget = "17"
     }
 }
+
+dependencies {
+    // قراءة النص من الشاشة (OCR) — بيشتغل على الموبايل من غير إنترنت
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+}
