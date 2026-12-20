@@ -671,17 +671,18 @@ class SwapService : AccessibilityService() {
                 nx?.text = "التالي ▸"
             }
             3 -> {
-                title?.text = "الخطوة 3 من 3 — Recovery ورقم الدم"
+                title?.text = "الخطوة 3 من 3 — Recovery وشريط الدم"
                 text?.text = "حط الدايرة الخضرا (3) فوق زر مهارة Recovery، " +
-                    "وحط الشريط الأحمر فوق رقم الدم (زي 6599/6599) بحيث يغطي الرقم كله. " +
-                    "اسحبه لتحريكه، ومن النقطة البيضاء في طرفه اسحب لتكبيره أو تصغيره."
+                    "وحط الشريط الأحمر فوق شريط الدم كله من أوله لآخره. " +
+                    "اسحبه لتحريكه، ومن النقطة البيضاء في طرفه اسحب لتكبيره أو تصغيره. الدم لازم يكون كامل وقت الاختبار."
                 pv?.visibility = View.VISIBLE
                 nx?.text = "اختبار ✓"
             }
             4 -> {
                 title?.text = "النتيجة"
-                text?.text = "قريت الدم: $lastHpText = $count% ✓\n" +
-                    "لو الرقم صح يبقى تمام. لو غلط، كبّر الشريط الأحمر عشان يغطي رقم الدم كله ورجّع الاختبار."
+                text?.text = "قريت الدم: $count% ✓\n" +
+                    "والدم كامل المفروض يقرا قريب من 100%. لو أقل، ظبط الشريط عشان يغطي شريط الدم كله ورجّع الاختبار.\n" +
+                    "تتحكم إمتى يقلب كليرك من التطبيق ← إعدادات متقدمة."
                 pv?.visibility = View.VISIBLE
                 nx?.text = "تم ✓"
             }
@@ -989,19 +990,6 @@ class SwapService : AccessibilityService() {
             }
             val crop = Bitmap.createBitmap(full, box.x, box.y, box.w, box.h)
             try {
-                val t = ocrNumbers(crop)
-                val m = t?.let { Regex("(\\d{1,7})\\s*/\\s*(\\d{1,7})").find(it.replace(" ", "")) }
-                if (m != null) {
-                    val cur = m.groupValues[1].toLong()
-                    val max = m.groupValues[2].toLong()
-                    if (max > 0 && cur <= max * 105 / 100) {
-                        ocrMiss = 0
-                        val pct = (cur * 100 / max).toInt().coerceIn(0, 100)
-                        return Pair(pct, "$cur/$max")
-                    }
-                }
-                ocrMiss++
-                if (ocrMiss == 5) Diag.log("رقم الدم مش بيتقري (آخر قراية: «${t ?: "-"}») — بستخدم لون الشريط")
                 val px = IntArray(box.w * box.h)
                 crop.getPixels(px, 0, box.w, 0, 0, box.w, box.h)
                 val p = hpPercent(px, box.w, box.h)
