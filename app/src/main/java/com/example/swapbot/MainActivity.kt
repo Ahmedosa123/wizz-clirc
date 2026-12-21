@@ -240,6 +240,37 @@ class MainActivity : Activity() {
         set.addView(advBox)
         root.addView(set)
 
+        // ---- أزرار إضافية 4 و5 و6
+        val ex = card()
+        ex.addView(Ui.text(this, "أزرار إضافية", 16f, Ui.TEXT, true))
+        ex.addView(Ui.text(this, "علّم ✓ على اللي عايزه. بعد ما تغيّر، اضغط ⚙ في اللوحة وحط الدواير الجديدة.", 12f, Ui.SUB).also { it.setPadding(0, dp(4), 0, dp(6)) })
+        val extras = listOf(
+            Triple("en4", "زر 4 (أصفر): الدم قل ← كليرك + 4 + ويزرد", Prefs.T4),
+            Triple("en5", "زر 5 (بنفسجي) + شريط MP أزرق", Prefs.T5),
+            Triple("en6", "زر 6 (برتقالي): الدم قل ← يضغط 6", Prefs.T6)
+        )
+        for ((k, label, num) in extras) {
+            val b = Ui.btn(this, "", Ui.GRAY, 13f) {}
+            fun paint() {
+                val on = Prefs.on(this, k)
+                b.text = (if (on) "✓  " else "☐  ") + label
+                b.background = Ui.bg(this, if (on) Ui.GREEN else Ui.GRAY, 10)
+            }
+            paint()
+            b.setOnClickListener {
+                Prefs.setOn(this, k, !Prefs.on(this, k))
+                Prefs.setSetupDone(this, false)
+                paint()
+                toast("اضغط ⚙ في اللوحة وحط الدواير")
+            }
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = dp(8)
+            ex.addView(b, lp)
+            ex.addView(stepper(num))
+        }
+        ex.addView(stepper(Prefs.COOL))
+        root.addView(ex)
+
         // ---- التشخيص
         val diag = card()
         diag.addView(Ui.text(this, "التشخيص", 16f, Ui.TEXT, true))

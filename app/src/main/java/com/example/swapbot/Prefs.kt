@@ -38,6 +38,24 @@ object Prefs {
         "hpback", 90f, 50f, 100f, 5f, "ارجع للويزرد لما الدم يوصل", "%",
         "بعد ما الكليرك يعالج، لما الدم يوصل للرقم ده يرجع للويزرد."
     )
+    val T4 = Num("t4", 60f, 10f, 95f, 5f, "زر 4: لما الدم يقل عن", "%", "يقلب كليرك (1) ويضغط 4 ويرجع ويزرد (2).")
+    val T5 = Num("t5", 60f, 10f, 95f, 5f, "زر 5: لما المانا (MP) تقل عن", "%", "يضغط زر 5.")
+    val T6 = Num("t6", 60f, 10f, 95f, 5f, "زر 6: لما الدم يقل عن", "%", "يضغط زر 6.")
+    val COOL = Num("cool", 5f, 1f, 60f, 1f, "الانتظار بين كل ضغطة لـ 4 و5 و6", "ث", "عشان ما يضغطش نفس الزر ورا بعض.")
+
+    fun on(c: Context, k: String) = sp(c).getBoolean(k, false)
+    fun setOn(c: Context, k: String, v: Boolean) = sp(c).edit().putBoolean(k, v).apply()
+
+    fun getMpBox(c: Context): Box? {
+        val s = sp(c)
+        if (!s.contains("mpW")) return null
+        return Box(s.getInt("mpX", 0), s.getInt("mpY", 0), s.getInt("mpW", 0), s.getInt("mpH", 0))
+    }
+
+    fun setMpBox(c: Context, b: Box) {
+        sp(c).edit().putInt("mpX", b.x).putInt("mpY", b.y).putInt("mpW", b.w).putInt("mpH", b.h).apply()
+    }
+
     val RECOV = Num(
         "recov", 300f, 30f, 900f, 10f, "كل كام ثانية مهارة Recovery (زر 3)", "ث",
         "البوت يقلب للكليرك ويضغط زر 3 بعد الشيلد بـ 5 ثواني كل المدة دي."

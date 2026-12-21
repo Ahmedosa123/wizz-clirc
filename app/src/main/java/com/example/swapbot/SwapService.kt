@@ -56,6 +56,13 @@ class SwapService : AccessibilityService() {
         val periodMs = (Prefs.get(c, Prefs.PERIOD) * 1000).toLong()
         val holdMs = (Prefs.get(c, Prefs.HOLD) * 1000).toLong()
         val recMs = (Prefs.get(c, Prefs.RECOV) * 1000).toLong()
+        val t4 = Prefs.get(c, Prefs.T4)
+        val t5 = Prefs.get(c, Prefs.T5)
+        val t6 = Prefs.get(c, Prefs.T6)
+        val coolMs = (Prefs.get(c, Prefs.COOL) * 1000).toLong()
+        val en4 = Prefs.on(c, "en4")
+        val en5 = Prefs.on(c, "en5")
+        val en6 = Prefs.on(c, "en6")
         val scanMs = 600L
     }
 
@@ -78,6 +85,12 @@ class SwapService : AccessibilityService() {
     private var m1: Marker? = null
     private var m2: Marker? = null
     private var m3: Marker? = null
+    private var m4: Marker? = null
+    private var m5: Marker? = null
+    private var m6: Marker? = null
+    private var mpFrame: FrameView? = null
+    private var mpLp: WindowManager.LayoutParams? = null
+    private var mpShown = false
     private var frame: FrameView? = null
     private var frameLp: WindowManager.LayoutParams? = null
     private var frameShown = false
@@ -249,8 +262,8 @@ class SwapService : AccessibilityService() {
             view.background = Ui.oval(this@SwapService, color)
             val saved = Prefs.getPt(this@SwapService, key)
             val dm = resources.displayMetrics
-            val cx = saved?.x ?: (dm.widthPixels * (when (key) { "cle" -> 0.35f; "wiz" -> 0.65f; else -> 0.50f })).toInt()
-            val cy = saved?.y ?: (dm.heightPixels * (if (key == "rec") 0.37f else 0.42f)).toInt()
+            val cx = saved?.x ?: (dm.widthPixels * (when (key) { "cle" -> 0.35f; "wiz" -> 0.65f; "b4" -> 0.35f; "b6" -> 0.65f; else -> 0.50f })).toInt()
+            val cy = saved?.y ?: (dm.heightPixels * (when (key) { "rec" -> 0.37f; "b4", "b5", "b6" -> 0.52f; else -> 0.42f })).toInt()
             lp = newLp(size, size, cx - size / 2, cy - size / 2)
             makeDraggable(view, view, lp)
         }
@@ -277,9 +290,9 @@ class SwapService : AccessibilityService() {
     }
 
     /** الشريط الأحمر: بيتحط فوق شريط الدم بالظبط. */
-    private inner class FrameView(ctx: Context) : View(ctx) {
+    private inner class FrameView(ctx: Context, col: Int = 0xFFE5484D.toInt()) : View(ctx) {
         private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFE5484D.toInt()
+            color = col
             style = Paint.Style.STROKE
             strokeWidth = dp(2).toFloat()
         }
@@ -339,6 +352,20 @@ class SwapService : AccessibilityService() {
         if (m1 == null) m1 = Marker("1", 0xDDE5484D.toInt(), "cle")
         if (m2 == null) m2 = Marker("2", 0xDD3B82F6.toInt(), "wiz")
         if (m3 == null) m3 = Marker("3", 0xDD22C55E.toInt(), "rec")
+        if (m4 == null && Prefs.on(this, "en4")) m4 = Marker("4", 0xEEEAB308.toInt(), "b4")
+        if (m5 == null && Prefs.on(this, "en5")) m5 = Marker("5", 0xEEA855F7.toInt(), "b5")
+        if (m6 == null && Prefs.on(this, "en6")) m6 = Marker("6", 0xEEF97316.toInt(), "b6")
+        if (mpFrame == null && Prefs.on(this, "en5")) {
+            val saved = Prefs.getMpBox(this)
+            val dm = resources.displayMetrics
+            val fw = saved?.w ?: (dm.widthPixels * 0.5f).toInt()
+            val fh = saved?.h ?: dp(14)
+            val lp = newLp(fw, fh, saved?.x ?: ((dm.widthPixels - fw) / 2), saved?.y ?: (dm.heightPixels * 0.30f).toInt() + dp(40))
+            val fv = FrameView(this, 0xFF3B82F6.toInt())
+            attachFrameTouch(fv, lp)
+            mpFrame = fv
+            mpLp = lp
+        }
         if (frame == null) {
             val saved = Prefs.getBox(this)
             val dm = resources.displayMetrics
@@ -356,6 +383,10 @@ class SwapService : AccessibilityService() {
         m1?.show()
         m2?.show()
         m3?.show()
+        m4?.show(); m5?.show(); m6?.show()
+        val mf = mpFrame
+        val ml = mpLp
+        if (mf != null && ml != null && !mpShown) mpShown = winAdd(mf, ml)
         val f = frame
         val lp = frameLp
         if (f != null && lp != null && !frameShown) frameShown = winAdd(f, lp)
@@ -365,6 +396,8 @@ class SwapService : AccessibilityService() {
         m1?.hide()
         m2?.hide()
         m3?.hide()
+        m4?.hide(); m5?.hide(); m6?.hide()
+        mpFrame?.let { if (mpShown) { winRemove(it); mpShown = false } }
         val f = frame
         if (f != null && frameShown) {
             winRemove(f)
@@ -387,7 +420,17 @@ class SwapService : AccessibilityService() {
         m1?.let { Prefs.setPt(this, "cle", it.center()) }
         m2?.let { Prefs.setPt(this, "wiz", it.center()) }
         m3?.let { Prefs.setPt(this, "rec", it.center()) }
+        m4?.let { Prefs.setPt(this, "b4", it.center()) }
+        m5?.let { Prefs.setPt(this, "b5", it.center()) }
+        m6?.let { Prefs.setPt(this, "b6", it.center()) }
         frameBox()?.let { Prefs.setBox(this, it) }
+        mpFrame?.let { f ->
+            val lp = mpLp
+            if (mpShown && f.isAttachedToWindow && f.width > 0) {
+                val l = IntArray(2); f.getLocationOnScreen(l)
+                Prefs.setMpBox(this, Prefs.Box(l[0], l[1], f.width, f.height))
+            } else if (lp != null) Prefs.setMpBox(this, Prefs.Box(lp.x, lp.y, lp.width, lp.height))
+        }
     }
 
     // ================================================================ الشريط العايم
@@ -479,6 +522,8 @@ class SwapService : AccessibilityService() {
         m1 = null
         m2 = null
         m3 = null
+        m4 = null; m5 = null; m6 = null
+        mpFrame = null; mpLp = null; mpShown = false
         frame = null
         frameLp = null
         frameShown = false
@@ -674,6 +719,9 @@ class SwapService : AccessibilityService() {
                 title?.text = "الخطوة 3 من 3 — Recovery وشريط الدم"
                 text?.text = "حط الدايرة الخضرا (3) فوق زر مهارة Recovery، " +
                     "وحط الشريط الأحمر فوق شريط الدم كله من أوله لآخره. " +
+                    (if (Prefs.on(this, "en4")) "الدايرة الصفرا (4) فوق زر 4. " else "") +
+                    (if (Prefs.on(this, "en5")) "الدايرة البنفسجي (5) فوق زر 5، والشريط الأزرق فوق شريط المانا (MP) كله. " else "") +
+                    (if (Prefs.on(this, "en6")) "الدايرة البرتقالي (6) فوق زر 6. " else "") +
                     "اسحبه لتحريكه، ومن النقطة البيضاء في طرفه اسحب لتكبيره أو تصغيره. الدم لازم يكون كامل وقت الاختبار."
                 pv?.visibility = View.VISIBLE
                 nx?.text = "اختبار ✓"
@@ -690,6 +738,8 @@ class SwapService : AccessibilityService() {
         m1?.view?.alpha = if (setupStep == 1) 1f else 0.45f
         m2?.view?.alpha = if (setupStep == 2) 1f else 0.45f
         m3?.view?.alpha = if (setupStep == 3) 1f else 0.45f
+        for (mk in listOf(m4, m5, m6)) mk?.view?.alpha = if (setupStep == 3) 1f else 0.45f
+        mpFrame?.alpha = if (setupStep == 3) 1f else 0.45f
         frame?.alpha = if (setupStep == 3) 1f else 0.45f
     }
 
@@ -700,7 +750,8 @@ class SwapService : AccessibilityService() {
             stepText?.text = "الشريط صغير أوي. كبّره من النقطة البيضاء."
             return
         }
-        val pts = listOfNotNull(Prefs.getPt(this, "cle"), Prefs.getPt(this, "wiz"), Prefs.getPt(this, "rec"))
+        val pts = listOfNotNull(Prefs.getPt(this, "cle"), Prefs.getPt(this, "wiz"), Prefs.getPt(this, "rec"),
+            Prefs.getPt(this, "b4"), Prefs.getPt(this, "b5"), Prefs.getPt(this, "b6"))
         if (panelHits(box, pts)) {
             toast("اللوحة فوق شريط الدم أو الدواير، اسحبها لمكان بعيد")
             return
@@ -876,6 +927,13 @@ class SwapService : AccessibilityService() {
         var nextShield = System.currentTimeMillis() // أول دورة فوراً: الكليرك يضرب كل البفات
         val rec = Prefs.getPt(this, "rec")
         var nextRec = System.currentTimeMillis() // أول دورة فيها Recovery
+        val p4 = if (cfg.en4) Prefs.getPt(this, "b4") else null
+        val p5 = if (cfg.en5) Prefs.getPt(this, "b5") else null
+        val p6 = if (cfg.en6) Prefs.getPt(this, "b6") else null
+        val mpBox = if (cfg.en5) Prefs.getMpBox(this) else null
+        var cd4 = 0L; var cd5 = 0L; var cd6 = 0L
+        if ((cfg.en4 && p4 == null) || (cfg.en5 && (p5 == null || mpBox == null)) || (cfg.en6 && p6 == null))
+            main.post { toast("فيه زر إضافي متعلّم ✓ بس مكانه مش متحدد: اضغط ⚙") }
         if (rec == null) {
             Diag.log("دايرة 3 (Recovery) مش متحددة — اعمل إعادة الإعداد")
             main.post { toast("دايرة 3 (Recovery) مش متحددة: اضغط ⚙ وحطها فوق زر Recovery") }
@@ -905,6 +963,31 @@ class SwapService : AccessibilityService() {
             val now = System.currentTimeMillis()
             val leftS = (nextShield - now) / 1000
             setStatus("الدم $hp% — الشيلد بعد ${maxOf(0L, leftS)} ث (تمت $cycles)")
+            // ---- زر 6: الدم قل → يضغط 6
+            if (p6 != null && hp < cfg.t6 && now >= cd6) {
+                tap(p6); cd6 = now + cfg.coolMs
+                Diag.log("زر 6 ✓ (الدم $hp%)")
+            }
+            // ---- زر 5: المانا قلت → يضغط 5
+            if (p5 != null && mpBox != null && now >= cd5) {
+                val mpx = grabRegion(mpBox)
+                if (mpx != null) {
+                    val mp = mpPercent(mpx, mpBox.w, mpBox.h)
+                    if (mp < cfg.t5) {
+                        tap(p5); cd5 = System.currentTimeMillis() + cfg.coolMs
+                        Diag.log("زر 5 ✓ (MP $mp%)")
+                    }
+                }
+            }
+            // ---- زر 4: الدم قل → كليرك (1) + 4 + ويزرد (2)
+            if (p4 != null && hp < cfg.t4 && now >= cd4) {
+                Diag.log("زر 4: الدم $hp% → كليرك + 4 + ويزرد")
+                setStatus("الدم $hp% — زر 4…")
+                tap(cle); sleepRun(gen, cfg.switchMs)
+                tap(p4); sleepRun(gen, 1500L)
+                tap(wiz); sleepRun(gen, cfg.switchMs)
+                cd4 = System.currentTimeMillis() + cfg.coolMs
+            }
             low = if (hp < cfg.hpLow) low + 1 else 0
             val shieldDue = now >= nextShield
             val recDue = rec != null && now >= nextRec
@@ -1036,6 +1119,22 @@ class SwapService : AccessibilityService() {
     }
 
     /** نسبة الدم 0..100: كام عمود في الشريط لونه أحمر (دم موجود). */
+    /** نسبة المانا 0..100: كام عمود في الشريط لونه أزرق. */
+    private fun mpPercent(px: IntArray, w: Int, h: Int): Int {
+        if (w <= 0 || h <= 0) return 0
+        var filled = 0
+        for (x in 0 until w) {
+            var blue = 0
+            for (y in 0 until h) {
+                val p = px[y * w + x]
+                val r = Color.red(p); val g = Color.green(p); val b = Color.blue(p)
+                if (b > 110 && b > r * 1.5f && b > g * 1.1f) blue++
+            }
+            if (blue * 2 >= h) filled++
+        }
+        return filled * 100 / w
+    }
+
     private fun hpPercent(px: IntArray, w: Int, h: Int): Int {
         if (w <= 0 || h <= 0) return 0
         var filled = 0
